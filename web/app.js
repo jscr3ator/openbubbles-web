@@ -9,6 +9,8 @@ let loadedQuery = "", searchPage, inboxSearchTimer, selectedSearchMessage, histo
 const drafts = new Map(), sending = new Set();
 let settingsTimer, syncRequest = false;
 const replyTargets = new Map();
+const apiHeaders = {"X-OBWeb":"1"};
+const sessionTabs = typeof BroadcastChannel === "function" ? new BroadcastChannel("obweb-session") : null;
 const dates = new Intl.DateTimeFormat(undefined, {month: "short", day: "numeric", hour: "numeric", minute: "2-digit"});
 
 function element(tag, className, text) {
@@ -53,12 +55,14 @@ function disconnect(reason = "") {
   $("inbox").hidden = true;
   $("inbox").classList.remove("open");
   $("pair").hidden = false;
+  $("retry-session").hidden = true;
+  $("logout-error").textContent = "";
   $("setup-form").hidden = true;
   $("hardware-help").hidden = true;
   $("setup-fields").replaceChildren();
   $("pair-form").hidden = false;
   $("step-title").textContent = "OpenBubbles";
-  $("step-help").textContent = "Unlock your private messaging server.";
+  $("step-help").textContent = "This browser will stay signed in until you log out in Settings.";
   $("recipient").close();
   $("composer").hidden = $("more-messages").hidden = $("latest").hidden = true;
   $("search").value = $("draft").value = $("key").value = "";
@@ -72,16 +76,18 @@ function disconnect(reason = "") {
 
 async function request(path, options = {}) {
   const current = session;
+  if (!current) throw new Error("Session closed.");
   const result = await fetch(path, {
     ...options, redirect: "error", cache: "no-store",
-    headers: {Authorization: "Bearer " + current.key, ...(options.body && {"Content-Type": options.body instanceof Blob ? (options.body.type || "application/octet-stream") : "application/json"})},
+    headers: {...apiHeaders, ...options.headers, ...(options.body && {"Content-Type": options.body instanceof Blob ? (options.body.type || "application/octet-stream") : "application/json"})},
   });
   if (session !== current) throw new Error("Session closed.");
   if (!result.headers.get("Content-Type")?.includes("application/json"))
     throw new Error("Open the inbox from your running OpenBubbles host.");
   const body = await result.json();
+  if (session !== current) throw new Error("Session closed.");
   if (!result.ok) {
-    if ([401, 403].includes(result.status)) disconnect(body.error);
+    if ([401, 403].includes(result.status)) disconnect(current.restoring ? "" : body.error);
     throw new Error(body.error || "Host request failed.");
   }
   return body;
@@ -591,18 +597,46 @@ async function showStep(state) {
   }
   (container.querySelector("input,select") || $("continue")).focus();
 }
-$("pair-form").onsubmit = async event => {
-  event.preventDefault();
+async function connect(key) {
   if (!window.isSecureContext || location.protocol === "file:") {
-    $("pair-error").textContent = "Open this server over HTTPS or localhost."; return;
+    disconnect("Open this server over HTTPS or localhost.");
+    return;
   }
   const attempt = ++generation;
-  session = {key:$("key").value.trim()};
+  session = {restoring: key == null};
+  $("retry-session").hidden = true;
+  $("pair-form").hidden = true;
+  $("step-help").textContent = "Connecting…";
   $("key").value = $("pair-error").textContent = "";
   try {
-    const state = await request("api/session");
-    if (generation === attempt) await showStep(state);
-  } catch (error) { if (generation === attempt) disconnect(error.message); }
+    const state = await request("api/session", {
+      method:"POST", headers:key == null ? {} : {Authorization:"Bearer " + key}
+    });
+    if (generation !== attempt) return;
+    session.restoring = false;
+    await showStep(state);
+  } catch (error) {
+    if (generation !== attempt) return;
+    disconnect(error.message);
+    if (key == null) {
+      $("pair-form").hidden = true;
+      $("step-help").textContent = "Couldn’t reconnect to your server.";
+      $("retry-session").hidden = false;
+      $("retry-session").focus();
+    }
+  }
+}
+$("retry-session").onclick = () => connect();
+window.addEventListener("DOMContentLoaded", () => connect());
+window.addEventListener("pageshow", event => {
+  if (event.persisted) location.reload();
+});
+if (sessionTabs) sessionTabs.onmessage = event => {
+  if (event.data === "logout" && session) disconnect();
+};
+$("pair-form").onsubmit = event => {
+  event.preventDefault();
+  connect($("key").value.trim());
 };
 $("setup-form").onsubmit = async event => {
   event.preventDefault();
@@ -746,7 +780,19 @@ $("draft").onkeydown = event => {
     $("composer").requestSubmit();
   }
 };
-$("disconnect").onclick = () => disconnect();
+$("disconnect").onclick = async () => {
+  $("disconnect").disabled = true;
+  $("logout-error").textContent = "";
+  try {
+    await request("api/session", {method:"DELETE"});
+    sessionTabs?.postMessage("logout");
+    disconnect();
+  } catch {
+    if (session) $("logout-error").textContent = "Couldn’t log out. Reconnect to the server and try again.";
+  } finally {
+    $("disconnect").disabled = false;
+  }
+};
 $("search").oninput = () => {
   clearTimeout(inboxSearchTimer);
   listVersion++;
@@ -1132,7 +1178,7 @@ function applyPortrait(node,hash) {
   let entry=portraits.get(hash);
   if(!entry) {
     entry={};portraits.set(hash,entry);
-    entry.promise=fetch("api/portrait?"+new URLSearchParams({id:hash}),{headers:{Authorization:"Bearer "+current.key},cache:"no-store",redirect:"error"})
+    entry.promise=fetch("api/portrait?"+new URLSearchParams({id:hash}),{headers:apiHeaders,cache:"no-store",redirect:"error"})
       .then(async res=>{
         if(!res.ok)throw Error();
         const blob=await cropApplePortrait(await res.blob(),res.headers.get("X-Portrait-Crop"));

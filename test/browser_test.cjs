@@ -71,7 +71,7 @@ async function check(browser, mobile) {
     files = [],
     failSend = false, failFile = true;
   let waitingForChange, revision = 1, replies = [], holdReaction, photoPreview;
-  let rechecks = 0;
+  let rechecks = 0, signedIn = false, logins = 0, unavailable = false;
   const syncState = {phase:"complete", unmatched:2, last:new Date(now).toISOString(), library:{conversations:9,messages:124,attachments:12},devices:[]};
   await page.route("**/*", async (route) => {
     const req = route.request(),
@@ -92,11 +92,24 @@ async function check(browser, mobile) {
         body: await fs.readFile(path.join(__dirname, "../web", name)),
       });
     }
-    assert.equal(req.headers().authorization, "Bearer fixture");
+    assert.equal(req.headers()["x-obweb"], "1");
+    if (req.headers().authorization) {
+      assert.equal(url.pathname, "/api/session");
+      assert.equal(req.method(), "POST");
+      assert.equal(req.headers().authorization, "Bearer fixture");
+      signedIn = true;
+      logins++;
+    }
+    if (!signedIn) return route.fulfill({status:401,json:{error:"Enter the access key for this server."}});
     const chat = chats.find((c) => c.id === url.searchParams.get("chat"));
     let result;
     switch (url.pathname) {
       case "/api/session":
+        if (unavailable) return route.fulfill({status:503,json:{error:"Temporarily offline"}});
+        if (req.method() === "DELETE") {
+          signedIn = false;
+          return route.fulfill({json:{signedIn:false}});
+        }
         result = { stage: "ready", handles: ["me"], sync: syncState };
         break;
       case "/api/sync":
@@ -642,10 +655,15 @@ async function check(browser, mobile) {
     groupPhoto: "fixture-group",
   });
   for (const chat of chats) chat.pinned = false;
+  unavailable = true;
   await page.reload();
-  await at("key").fill("fixture");
-  await at("pair-form").getByRole("button").click();
+  await at("retry-session").waitFor();
+  assert(await at("key").isHidden());
+  unavailable = false;
+  await at("retry-session").click();
   const firstRow = page.locator('.chat[data-chat="c0"]');
+  await firstRow.waitFor();
+  assert.equal(logins, 1);
   await firstRow.press("Shift+F10");
   await at("pin-menu-action").getByText("Pin conversation").click();
   await page.locator('.pinned-chats .chat[data-chat="c0"]').waitFor();
@@ -824,6 +842,21 @@ async function check(browser, mobile) {
   assert(await row("dog").locator(".reaction-badge.own .heart").isVisible());
   assert.equal(await row("dog").locator(".pending").count(),0);
   assert.deepEqual(actions.at(-1), {id:"dog",action:"react",icon:"❤️",enabled:false});
+  if (mobile) await at("back").click();
+  await at("settings-button").click();
+  unavailable = true;
+  await at("disconnect").click();
+  await at("logout-error").getByText(/Couldn’t log out/).waitFor();
+  assert(signedIn);
+  unavailable = false;
+  await at("settings").getByRole("button",{name:"Log Out"}).click();
+  await at("key").waitFor();
+  assert.equal(await at("messages").locator("li").count(),0);
+  assert.equal(signedIn,false);
+  await page.reload();
+  await at("key").waitFor();
+  assert.equal(await at("key").inputValue(),"");
+  assert.equal(await at("pair-error").textContent(),"");
   assert.deepEqual(errors, []);
   await page.close();
 }

@@ -30,7 +30,7 @@ async function attachmentResponse(file, preview, signal) {
   if (preview) query.set("preview", "1");
   const endpoint=file.record.startsWith("commons:")?"api/gif?":"api/attachment?";
   const response = await fetch(endpoint + query, {
-    headers:{Authorization:"Bearer " + current.key}, redirect:"error", cache:"no-store", signal
+    headers:apiHeaders, redirect:"error", cache:"no-store", signal
   });
   if (session !== current) throw new Error("Session closed.");
   if (!response.ok) {
@@ -124,7 +124,7 @@ function attachmentElement(file, row, scope) {
       play.disabled=true;const current=session,controller=new AbortController();item.controller=controller;
       try{
         const needsAudioPreview=/\.caf$/i.test(title);
-        const response=needsAudioPreview ? await fetch("api/attachment?"+new URLSearchParams({id:file.record,audio:"1"}),{signal:controller.signal,headers:{Authorization:"Bearer "+current.key},cache:"no-store",redirect:"error"}) : await attachmentResponse(file,false,controller.signal);
+        const response=needsAudioPreview ? await fetch("api/attachment?"+new URLSearchParams({id:file.record,audio:"1"}),{signal:controller.signal,headers:apiHeaders,cache:"no-store",redirect:"error"}) : await attachmentResponse(file,false,controller.signal);
         if(!response.ok)throw Error("Playback unavailable. Download the original file.");
         const blob=await response.blob();
         if(controller.signal.aborted||session!==current)return;

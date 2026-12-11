@@ -19,9 +19,10 @@
     <div class="card">
       <div class="mark" aria-hidden="true"></div>
       <h1 id="step-title">OpenBubbles</h1>
-      <p id="step-help">Unlock your private messaging server.</p>
+      <p id="step-help">Connecting…</p>
+      <button class="primary" id="retry-session" hidden>Try Again</button>
       <a id="hardware-help" href="https://github.com/OpenBubbles/Mac-Hardware-Info/releases" target="_blank" rel="noopener noreferrer" hidden>Get a Mac hardware code</a>
-      <form id="pair-form">
+      <form id="pair-form" hidden>
         <label for="key">Server access key</label>
         <input id="key" type="password" autocomplete="off" required spellcheck="false">
         <button class="primary">Continue</button>
@@ -143,7 +144,9 @@
       <button class="setting-row" id="unmatched-open" hidden><span>Unmatched Messages</span><span id="unmatched-count"></span></button>
       <form id="trust" hidden><p class="note" id="trust-help">Choose a trusted device and enter its passcode to approve this inbox for Messages in iCloud.</p><label for="device">Trusted device</label><select id="device"></select><label for="passcode">Device passcode or password</label><input id="passcode" type="password" autocomplete="off" required aria-describedby="trust-help"><button class="primary">Approve and sync</button></form></div></section>
       <section><h3>Appearance</h3><div class="appearance" role="group" aria-label="Appearance"><button data-theme="system"><span class="swatch system" aria-hidden="true"></span>System</button><button data-theme="light"><span class="swatch light" aria-hidden="true"></span>Light</button><button data-theme="dark"><span class="swatch dark" aria-hidden="true"></span>Dark</button></div></section>
-      <button id="disconnect" class="lock"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="10" width="14" height="11" rx="3"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg>Lock inbox</button>
+      <button id="disconnect" class="lock"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M10 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h5M9 12h12m-5-5 5 5-5 5"/></svg>Log Out</button>
+      <p class="note">Logs out all tabs in this browser. Your server stays connected to iMessage.</p>
+      <p id="logout-error" role="alert"></p>
     </dialog>
     <dialog id="unmatched-sheet" aria-labelledby="unmatched-title">
       <header class="sheet-head"><h2 id="unmatched-title">Unmatched Messages</h2><button class="icon-button" data-close="unmatched-sheet" aria-label="Close unmatched messages">×</button></header>

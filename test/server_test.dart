@@ -2,6 +2,8 @@ import 'dart:convert';
 import 'dart:async';
 import 'dart:io';
 import '../host/server.dart';
+import '../host/sessions.dart';
+import 'package:sqlite3/sqlite3.dart' show sqlite3;
 
 Future<void> main() async {
   const key = 'local-test-key-0123456789abcdef0123456789';
@@ -15,8 +17,10 @@ Future<void> main() async {
   await other.writeAsString('<html>example</html>');
   String? uploadEffect, uploadKind;
   final changed = Completer<int>();
+  final database = sqlite3.openInMemory();
   final server = await serveInbox(
     key: key,
+    database: database,
     port: 0,
     attachment: (id) async => id == 'gif' ? gif : other,
     setPinned: (id, value) {
@@ -97,7 +101,65 @@ Future<void> main() async {
     if (!value) throw StateError(test);
   }
 
+  Future<(int, Cookie?)> browser(String method,
+      {String? auth,
+      Cookie? cookie,
+      bool header = true,
+      String site = 'same-origin'}) async {
+    final req = await client.openUrl(
+        method, Uri.parse('http://127.0.0.1:${server.port}/api/session'));
+    if (header) req.headers.set('X-OBWeb', '1');
+    req.headers.set('Sec-Fetch-Site', site);
+    req.headers.set('Origin', 'https://inbox.example');
+    if (auth != null) req.headers.set('Authorization', 'Bearer $auth');
+    if (cookie != null) req.cookies.add(cookie);
+    final res = await req.close();
+    await res.drain<void>();
+    return (res.statusCode, res.cookies.firstOrNull);
+  }
+
   try {
+    check((await browser('POST')).$1 == 401, 'No anonymous login');
+    final login = await browser('POST', auth: key);
+    final cookie = login.$2!;
+    check(
+        login.$1 == 200 &&
+            cookie.httpOnly &&
+            cookie.secure &&
+            cookie.sameSite == SameSite.strict &&
+            cookie.path == '/api/' &&
+            cookie.domain == null &&
+            cookie.maxAge! > 0 &&
+            cookie.value != key,
+        'Persistent private browser cookie');
+    check(
+        BrowserSessions(database, key).valid(cookie.value) &&
+            !BrowserSessions(database, 'rotated').valid(cookie.value),
+        'Restart and key rotation');
+    check(
+        (await browser('POST', cookie: cookie)).$1 == 200 &&
+            (await browser('GET', cookie: cookie)).$1 == 200 &&
+            (await browser('POST', cookie: cookie, auth: 'bad')).$1 == 401 &&
+            (await browser('GET', cookie: cookie, header: false)).$1 == 401 &&
+            (await browser('DELETE', cookie: cookie, site: 'cross-site')).$1 ==
+                401,
+        'Only same-origin session requests');
+    database.execute('UPDATE browser_session SET expires=?',
+        [DateTime.now().add(const Duration(days: 3)).millisecondsSinceEpoch]);
+    final renewed = (await browser('POST', cookie: cookie)).$2;
+    check(renewed?.value == cookie.value && renewed?.maxAge == cookie.maxAge,
+        'Returning browser renews a valid session');
+    final otherBrowser = (await browser('POST', auth: key)).$2!;
+    final logout = await browser('DELETE', cookie: cookie);
+    check(
+        logout.$1 == 200 &&
+            logout.$2?.maxAge == 0 &&
+            (await browser('POST', cookie: cookie)).$1 == 401 &&
+            (await browser('GET', cookie: otherBrowser)).$1 == 200,
+        'Log out only the current browser and revoke its token');
+    database.execute('UPDATE browser_session SET expires=0');
+    check((await browser('POST', cookie: otherBrowser)).$1 == 401,
+        'Expired session cannot renew');
     for (final path in assets.keys) {
       if (path.endsWith('.woff2')) {
         final response = await (await client
@@ -374,6 +436,7 @@ Future<void> main() async {
   } finally {
     client.close(force: true);
     await server.close(force: true);
+    database.dispose();
     await temp.delete(recursive: true);
   }
 }

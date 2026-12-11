@@ -55,6 +55,7 @@ Future<void> main() async {
   final server = await serveInbox(
     port: int.parse(Platform.environment['OBWEB_PORT'] ?? '8741'),
     key: keyFile.readAsStringSync().trim(),
+    database: history.db,
     loadAsset: (name) => File('web/$name').readAsBytes(),
     accountStatus: () => account.status,
     setup: account.setup,

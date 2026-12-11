@@ -3,6 +3,8 @@ import 'dart:convert';
 import 'dart:io';
 import 'media.dart';
 import 'gifs.dart';
+import 'sessions.dart';
+import 'package:sqlite3/sqlite3.dart' show Database;
 
 typedef Row = Map<String, Object?>;
 
@@ -122,6 +124,7 @@ const assets = {
 
 Future<HttpServer> serveInbox({
   required String key,
+  required Database database,
   required Future<List<int>> Function(String name) loadAsset,
   required void Function() checkAccess,
   required Future<List<Row>> Function(int offset) chats,
@@ -162,6 +165,7 @@ Future<HttpServer> serveInbox({
   if (!RegExp(r'^[A-Za-z0-9_-]{32,128}$').hasMatch(key)) {
     throw ArgumentError('Use a random 32–128 character base64url key.');
   }
+  final sessions = BrowserSessions(database, key);
   final server = await HttpServer.bind(InternetAddress.loopbackIPv4, port);
   server.idleTimeout = const Duration(seconds: 15);
   final gifs = GifSearch();
@@ -194,8 +198,27 @@ Future<HttpServer> serveInbox({
       if (!path.startsWith('/api/'))
         throw const WebProblem(404, 'Page not found.');
       response.headers.contentType = ContentType.json;
-      if (request.headers.value('Authorization') != 'Bearer $key') {
+      final auth = request.headers.value('Authorization');
+      final token = sessions.token(request);
+      final authenticated =
+          auth == null ? sessions.valid(token) : auth == 'Bearer $key';
+      if (!authenticated) {
         throw const WebProblem(401, 'Enter the access key for this server.');
+      }
+      if (path == '/api/session' && request.method == 'POST') {
+        if (auth != null) {
+          sessions.login(request);
+        } else {
+          sessions.renew(request, token!);
+        }
+        response.write(jsonEncode(accountStatus()));
+        return;
+      }
+      if (path == '/api/session' && request.method == 'DELETE') {
+        if (token == null) throw const WebProblem(401, 'No browser session.');
+        sessions.logout(request, token);
+        response.write('{"signedIn":false}');
+        return;
       }
       final setupRequest = path == '/api/session' || path == '/api/setup';
       if (!setupRequest) checkAccess();
