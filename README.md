@@ -1,0 +1,42 @@
+# OpenBubbles Web
+
+A private, single-account iMessage server for Linux x86-64. Open the site in a browser to activate, sign in to your Apple Account, complete verification, start conversations and send text messages. The server runs OpenBubbles’ native library directly and receives messages while the browser is closed.
+
+## Run
+
+On Linux x86-64 with Git, curl, tar, unzip and the SQLite shared library installed, run:
+
+```sh
+./build.sh
+./run.sh
+```
+
+The build downloads the official Linux release and matching source, verifies the runtime digest, installs the pinned Dart SDK locally, and compiles the server. To build with an existing compatible Dart SDK, set `DART` to its executable path. [Upstream release](https://github.com/OpenBubbles/openbubbles-app/releases/tag/v1.15.0%2B205)
+
+Open [the local inbox](http://127.0.0.1:8741). The first screen asks for the server access key, generated in `.obweb/access-key`. Next, enter a genuine Mac Hardware Info code or a base64 OABS export, then sign in and complete Apple's verification. Keep the code, account password and verification code private. [OpenBubbles hardware setup](https://github.com/OpenBubbles/Mac-Hardware-Info)
+
+The service on this workstation can be stopped with `systemctl --user stop obweb`. For a subsequent foreground launch, run `./run.sh`. The server machine must stay powered on for messaging.
+
+## Open from another device
+
+The server listens on loopback. From a device with SSH, forward its port and open the same local inbox URL:
+
+```sh
+ssh -N -L 8741:127.0.0.1:8741 user@your-server
+```
+
+For a browser-only device, put a private HTTPS reverse proxy in front of the loopback listener. On an existing Tailscale network, `tailscale serve --bg http://127.0.0.1:8741` prints a private HTTPS URL. The server key is required on every browser reload.
+
+## Data and scope
+
+The server processes Apple sign-in and stores native registration material and message history in `.obweb/`. Protect that directory like a signed-in messaging device. Everyone with its access key can use the same account. **Settings → Lock inbox** clears the browser session. The server continues receiving messages. To rotate the access key, stop the service, move the access-key file out of the state directory, and restart.
+
+Open **Settings** at the bottom of the conversation list to choose an appearance or sync Messages in iCloud. **Sync Now** imports iCloud contact names, iMessage conversations, message history, reply links, and attachment references. If Apple requests approval for encrypted history, choose a trusted device and enter its passcode in the local form. The server keeps its own recovery passcode in the private state directory as `cloud-device-passcode`. After the first completed import, the server checks for changes every 15 minutes. Imports preserve existing local history, including records later deleted from iCloud.
+
+Pin a conversation from its details panel to keep it at the top of the sidebar. Start a new message by typing a name, email, or phone number. Contact suggestions come from the local iCloud Contacts import.
+
+Select a quoted message to jump to its original. Use the reply control beside a bubble to reply in its thread. Use the plus beside the composer to select a file up to 50 MB and confirm sending. Photos and animated GIFs load inline as you scroll. Select one to view it at full size or download the original. With reduced motion enabled, GIFs wait for a tap. Install `heif-dec` from libheif for HEIC/HEIF photo previews on Linux. Other files open as downloads. New messages appear as soon as the local database commits them while the inbox is open. Older messages received before reply or attachment metadata was saved may need an iCloud history import to recover it.
+
+The server sends new iMessages through OpenBubbles. iCloud history sync imports into SQLite in one direction. Reactions, message editing, unsending, FaceTime, and SMS forwarding are outside this version.
+
+Set `OBWEB_STATE` to choose a private state directory and `OBWEB_PORT` to change the listener port. After building, run `dart test/server_test.dart` for HTTP checks and `dart test/native_test.dart` for native message construction, decoding, persistence and duplicate handling. Live registration and delivery require the user's own hardware activation and Apple Account.

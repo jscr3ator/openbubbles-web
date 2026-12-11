@@ -1,0 +1,170 @@
+import 'dart:convert';
+import 'dart:async';
+import 'dart:io';
+import '../host/server.dart';
+
+Future<void> main() async {
+  const key = 'local-test-key-0123456789abcdef0123456789';
+  var allowed = true;
+  final queue = <String>[];
+  final temp = await Directory.systemTemp.createTemp('inbox-media-test');
+  final gif = File('${temp.path}/original');
+  final other = File('${temp.path}/other');
+  await gif.writeAsBytes(
+      base64Decode('R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw=='));
+  await other.writeAsString('<html>example</html>');
+  final changed = Completer<int>();
+  final server = await serveInbox(
+    key: key,
+    port: 0,
+    attachment: (id) async => id == 'gif' ? gif : other,
+    setPinned: (id, value) {
+      if (id != 'chat+1') throw const WebProblem(404, 'Unknown chat');
+    },
+    contacts: (q) => [
+      {'name': 'Test contact', 'address': 'tel:+12345678901'}
+    ],
+    changes: (previous) async => previous == 1 ? changed.future : 1,
+    accountStatus: () => {'stage': 'hardware'},
+    setup: (data) async => {'stage': 'account'},
+    newChat: (address) async => {'name': address},
+    loadAsset: (name) => File('web/$name').readAsString(),
+    checkAccess: () {
+      if (!allowed) throw const WebProblem(403, 'Locked');
+    },
+    chats: (offset) async => offset == 0
+        ? [
+            {'id': 'chat+1', 'name': 'Test'}
+          ]
+        : [],
+    messages: (id, offset) async {
+      if (id != 'chat+1') throw const WebProblem(404, 'Missing');
+      return [
+        {'text': 'Hello', 'mine': false}
+      ];
+    },
+    locate: (id, parent) => id == 'chat+1' && parent == 'original'
+        ? 50
+        : throw const WebProblem(404, 'Missing'),
+    sendFile: (id, name, mime, parent, bytes) async {
+      final data = await bytes.expand((chunk) => chunk).toList();
+      if (id != 'chat+1' || name != 'test.bin' || data.length != 3)
+        throw StateError('Invalid upload');
+    },
+    enqueue: (id, text, parent) async => queue.add('$id $text'),
+  );
+  final client = HttpClient();
+  Future<(int, String)> call(String path, {String? auth, String? body}) async {
+    final url = Uri.parse('http://127.0.0.1:${server.port}$path');
+    final req = await client.openUrl(body == null ? 'GET' : 'POST', url);
+    if (auth != null) req.headers.set('Authorization', 'Bearer $auth');
+    if (body != null) {
+      req.headers.contentType = ContentType.json;
+      req.write(body);
+    }
+    final response = await req.close();
+    return (response.statusCode, await utf8.decodeStream(response));
+  }
+
+  void check(bool value, String test) {
+    if (!value) throw StateError(test);
+  }
+
+  try {
+    for (final path in assets.keys) {
+      check((await call(path)).$1 == 200, 'Bundled asset $path');
+    }
+    check((await call('/api/chats')).$1 == 401, 'Private list');
+    check((await call('/api/chats', auth: 'wrong')).$1 == 401, 'Bad key');
+    check((await call('/api/chats', auth: key)).$2.contains('chat+1'),
+        'Chat list');
+    check((await call('/api/chats?offset=50', auth: key)).$2 == '[]',
+        'Pagination');
+    check((await call('/api/chats?offset=-1', auth: key)).$1 == 400,
+        'Invalid page');
+    const path = '/api/messages?chat=chat%2B1';
+    check((await call(path, auth: key)).$2.contains('Hello'), 'Read thread');
+    check((await call('/api/messages?chat=missing', auth: key)).$1 == 404,
+        'Unknown thread');
+    check((await call(path, body: '{"text":"hi"}')).$1 == 401,
+        'Unauthenticated write');
+    check((await call(path, auth: key, body: '{')).$1 == 400, 'Malformed JSON');
+    check((await call(path, auth: key, body: '{"text":" "}')).$1 == 400,
+        'Empty text');
+    check((await call(path, auth: key, body: 'x' * 65537)).$1 == 413,
+        'Bounded body');
+    check((await call(path, auth: key, body: '{"text":"hi"}')).$1 == 202,
+        'Queue reply');
+    const locate = '/api/locate?chat=chat%2B1&id=original';
+    check(
+        (await call(locate)).$1 == 401 &&
+            (await call(locate, auth: key)).$2 == '{"offset":50}',
+        'Authenticated quote locator');
+    check(
+        (await call('/api/locate?chat=another&id=original', auth: key)).$1 ==
+            404,
+        'Chat-bound lookup');
+    check(
+        (await call(path, auth: key, body: '{"text":"test","parent":false}'))
+                .$1 ==
+            400,
+        'Invalid reply reference');
+    const upload = '/api/files?chat=chat%2B1&name=test.bin';
+    check(
+        (await call(upload, body: 'abc')).$1 == 401 &&
+            (await call(upload, auth: key, body: 'abc')).$1 == 202,
+        'Authorized file upload');
+    check(
+        (await call('/api/files?chat=c&name=a%2Fb', auth: key, body: 'abc'))
+                .$1 ==
+            400,
+        'Invalid file name');
+    const pin = '/api/pin?chat=chat%2B1';
+    check(
+        (await call(pin, body: '{"pinned":true}')).$1 == 401 &&
+            (await call(pin, auth: key, body: '{"pinned":true}')).$2 ==
+                '{"pinned":true}',
+        'Authenticated pin');
+    check((await call(pin, auth: key, body: '{"pinned":1}')).$1 == 400,
+        'Pin type');
+    check(
+        (await call('/api/contacts?q=test')).$1 == 401 &&
+            (await call('/api/contacts?q=test', auth: key))
+                .$2
+                .contains('Test contact'),
+        'Private contact search');
+    const preview = '/api/attachment?id=gif&preview=1';
+    check((await call(preview)).$1 == 401, 'Preview requires authentication');
+    final req = await client
+        .getUrl(Uri.parse('http://127.0.0.1:${server.port}$preview'));
+    req.headers.set('Authorization', 'Bearer $key');
+    final image = await req.close();
+    check(
+        image.headers.contentType?.mimeType == 'image/gif' &&
+            image.headers.value('Cache-Control') == 'no-store',
+        'Private inline GIF MIME');
+    check(
+        base64Encode(await image.expand((s) => s).toList()) ==
+            base64Encode(await gif.readAsBytes()),
+        'GIF preserves source bytes');
+    check(
+        (await call('/api/attachment?id=other&preview=1', auth: key)).$1 == 415,
+        'Unrecognized preview content');
+    check(
+        (await call('/api/changes')).$1 == 401, 'Private change notifications');
+    final update = call('/api/changes?since=1', auth: key);
+    changed.complete(2);
+    check((await update).$2 == '{"revision":2}', 'Wake waiting client');
+    allowed = false;
+    check((await call(path, auth: key)).$1 == 403, 'Locked read');
+    check((await call(path, auth: key, body: '{"text":"blocked"}')).$1 == 403,
+        'Locked write');
+    check(queue.length == 1 && queue.single == 'chat+1 hi',
+        'Only accepted send reached queue');
+    print('Web host checks passed.');
+  } finally {
+    client.close(force: true);
+    await server.close(force: true);
+    await temp.delete(recursive: true);
+  }
+}
