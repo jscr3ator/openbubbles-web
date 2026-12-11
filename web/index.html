@@ -10,6 +10,7 @@
   <link rel="stylesheet" href="features.css">
   <title>OpenBubbles · Web inbox</title>
   <script defer src="app.js"></script>
+  <script defer src="notifications.js"></script>
   <script defer src="media.js"></script>
   <script defer src="effects.js"></script>
   <script defer src="features.js"></script>
@@ -148,6 +149,15 @@
       <header class="sheet-head"><h2 id="settings-title">Settings</h2><button class="icon-button" data-close="settings" aria-label="Close settings"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="m6 6 12 12M18 6 6 18"/></svg></button></header>
       <section><h3>Messaging account</h3><div class="group"><div class="setting-row"><div class="tile green"><svg aria-hidden="true" viewBox="0 0 24 24" fill="currentColor"><path d="M12 3.5c-5 0-9 3.4-9 7.6 0 2.3 1.2 4.3 3 5.7-.2 1.4-.9 2.7-1.9 3.6 2 0 3.9-.7 5.2-1.8.9.2 1.8.3 2.7.3 5 0 9-3.4 9-7.7S17 3.5 12 3.5z"/></svg></div><div class="grow"><strong>iMessage</strong><p id="account-handles"></p></div><span class="connected"><span class="online-dot" aria-hidden="true"></span>Connected</span></div></div></section>
       <section><h3>Messages</h3><label class="setting-row" for="read-receipts"><span class="grow">Send read receipts</span><input type="checkbox" id="read-receipts"></label></section>
+      <section id="notification-settings">
+        <h3>Notifications</h3>
+        <div class="group">
+          <label class="setting-row"><span class="grow">Messages and FaceTime</span><input id="notifications" type="checkbox" aria-describedby="notification-help"></label>
+          <label class="setting-row" id="preview-setting" hidden><span class="grow">Show names and previews</span><input id="notification-previews" type="checkbox"></label>
+        </div>
+        <p class="note" id="notification-help" role="status"></p>
+        <button type="button" class="link" id="test-notification" hidden>Send Test Notification</button>
+      </section>
       <details class="group" id="connect-device">
         <summary>Connect another device</summary>
         <div id="local-setup">

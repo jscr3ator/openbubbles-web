@@ -36,6 +36,7 @@ This unofficial client uses the [OpenBubbles native library](https://github.com/
 - **Messages** — Start chats, reply in threads, react with Tapbacks, and edit or undo recent sends.
 - **Photos and effects** — Paste or drop images, record voice messages, and preview text, bubble, and screen effects.
 - **Inbox** — Pin conversations, search older messages, customize portraits, and import available iCloud history and contacts.
+- **[Notifications](docs/guide.md#notifications)** — Get message and FaceTime alerts while a signed-in tab is in the background. Names and previews stay hidden by default.
 - **FaceTime** — Start or answer calls from a chat. Video opens in Apple’s FaceTime window.
 
 </details>
@@ -48,7 +49,7 @@ This unofficial client uses the [OpenBubbles native library](https://github.com/
 
 ### Download a desktop launcher
 
-[**Windows x64 · EXE**](https://github.com/jscr3ator/openbubbles-web/releases/download/v0.2.0-preview.1/OpenBubbles-Web-Windows.exe) &nbsp; · &nbsp; [**Mac · ZIP**](https://github.com/jscr3ator/openbubbles-web/releases/download/v0.2.0-preview.1/OpenBubbles-Web-Mac.zip) &nbsp; · &nbsp; [Checksums](https://github.com/jscr3ator/openbubbles-web/releases/tag/v0.2.0-preview.1)
+[**Windows x64 · EXE**](https://github.com/jscr3ator/openbubbles-web/releases/download/v0.2.0-preview.2/OpenBubbles-Web-Windows.exe) &nbsp; · &nbsp; [**Mac · ZIP**](https://github.com/jscr3ator/openbubbles-web/releases/download/v0.2.0-preview.2/OpenBubbles-Web-Mac.zip) &nbsp; · &nbsp; [Checksums](https://github.com/jscr3ator/openbubbles-web/releases/tag/v0.2.0-preview.2)
 
 These unsigned previews bundle the server. They still need testing on Windows and macOS. Your OS may block them. [Setup details and alternatives](docs/guide.md#desktop-launchers)
 

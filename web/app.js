@@ -38,6 +38,7 @@ function disconnect(reason = "") {
   releaseMedia();
   clearPortraits();
   stopWatching();
+  dismissAlerts();
   replyTargets.clear();
   clearInterval(settingsTimer);
   for (const id of ["settings","details","file-sheet","portrait-sheet","pin-menu","contact-editor","unmatched-sheet"]) $(id).close();
@@ -565,8 +566,10 @@ async function showStep(state) {
     $("setup-fields").replaceChildren();
     session.syncApproval = state.sync?.phase === "approval";
     $("mode").textContent = session.syncApproval ? "iCloud approval needed" : "";
-    if (chats.length && !matchMedia("(max-width:650px)").matches) select(chats[0]);
-    else $("new-chat").focus();
+    if (!restoreAlerts()) {
+      if (chats.length && !matchMedia("(max-width:650px)").matches) select(chats[0]);
+      else $("new-chat").focus();
+    }
     return;
   }
   const [title, help, fields] = steps[stage];
@@ -924,17 +927,22 @@ function stopWatching() {
   watchController = null;
 }
 async function startWatching() {
-  if (!session || $("inbox").hidden || document.hidden || watchController) return;
+  if (!session || $("inbox").hidden || (document.hidden && !notificationMode()) || watchController) return;
   const current = session, controller = new AbortController();
   watchController = controller;
   let revision;
   while (watchController === controller && session === current) {
     try {
-      const next = await request("api/changes" + (revision == null ? "" : "?since=" + revision), {signal:controller.signal});
+      const mode = notificationMode();
+      const query = new URLSearchParams();
+      if (revision != null) query.set("since", revision);
+      if (mode) query.set("alerts", mode);
+      const next = await request("api/changes?" + query, {signal:controller.signal});
       if (watchController !== controller) break;
       if (!Number.isSafeInteger(next.revision)) throw Error("Invalid update.");
       if ("call" in next)updateCall(next.call);
-      // Keep FaceTime requests live behind Apple's window without reading chats.
+      sendAlerts(next, current).catch(() => notificationSettings("Couldn’t show an alert. Check browser permissions."));
+      // Background alerts must never fetch or mark message history as read.
       if (document.hidden) { revision = next.revision; continue; }
       if (next.revision === revision) continue;
       const reads = [];
@@ -1513,6 +1521,7 @@ $("copy-device").onclick = async () => {
 };
 $("connect-device").ontoggle = () => { $("device-status").textContent = ""; };
 $("settings-button").onclick=()=>{
+  notificationSettings();
   $("settings").showModal();
   readSettings().catch(e=>status(e.message));
   settingsTimer=setInterval(()=>{if(!syncRequest)readSettings().catch(e=>status(e.message));},2500);

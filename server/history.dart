@@ -17,6 +17,42 @@ class History {
     return _revision;
   }
 
+  // Only live, newly inserted messages enter this short-lived notification list.
+  final _alerts = <int, (String, String)>{};
+  void incoming(String chat, String message) {
+    notify();
+    _alerts[_revision] = (chat, message);
+    if (_alerts.length > 100) _alerts.remove(_alerts.keys.first);
+  }
+
+  Row? alertChat(int revision) {
+    final event = _alerts[revision];
+    if (event == null) return null;
+    return _chatRows(0, where: 'WHERE c.id=?', args: [event.$1], limit: 1)
+        .firstOrNull;
+  }
+
+  List<Row> alerts(int since, bool previews) {
+    final result = <Row>[];
+    for (final event in _alerts.entries) {
+      if (event.key <= since) continue;
+      final (chat, message) = event.value;
+      final row = db.select("""
+        SELECT CASE WHEN x.effect='com.apple.MobileSMS.expressivesend.invisibleink'
+          THEN 'Invisible ink' ELSE substr(m.text,1,160) END AS body
+        FROM message m LEFT JOIN message_extra x ON x.id=m.id
+        WHERE m.id=? AND m.chat_id=? AND m.mine=0 AND coalesce(x.withdrawn,0)=0
+      """, [message, chat]).firstOrNull;
+      if (row == null) continue;
+      result.add({
+        'id': event.key,
+        if (previews) 'title': alertChat(event.key)?['name'],
+        if (previews) 'body': row['body'],
+      });
+    }
+    return result;
+  }
+
   History(String path) : db = sqlite3.open(path) {
     db.createFunction(
         functionName: 'inbox_lower',
@@ -569,13 +605,15 @@ class History {
     ''', [title, label, chat, chat, id]);
   }
 
-  void saveMessage(String id, String chatId, String sender, String text,
+  bool saveMessage(String id, String chatId, String sender, String text,
       bool mine, int time, String status,
       {bool historical = false}) {
     db.execute('INSERT OR IGNORE INTO message VALUES(?,?,?,?,?,?,?)',
         [id, chatId, sender, text, mine ? 1 : 0, time, status]);
-    if (!mine && !historical && db.updatedRows != 0)
+    final inserted = db.updatedRows != 0;
+    if (!mine && !historical && inserted)
       db.execute('UPDATE chat SET unread=1 WHERE id=?', [chatId]);
+    return inserted;
   }
 
   void confirm(String id, String status) => db.execute(

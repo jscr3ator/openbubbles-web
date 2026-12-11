@@ -67,6 +67,8 @@ Future<void> main(List<String> args) async {
     setup: account.setup,
     sync: account.cloud.action,
     changes: history.changes,
+    alerts: history.alerts,
+    alertChat: history.alertChat,
     callAction: account.calls.action,
     callStatus: () => account.calls.status,
     setPinned: history.setPinned,

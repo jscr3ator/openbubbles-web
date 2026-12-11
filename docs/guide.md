@@ -8,7 +8,7 @@ Your browser talks to a Dart server on a computer you control. The server uses t
 
 ### Desktop launchers
 
-[Download the desktop preview](https://github.com/jscr3ator/openbubbles-web/releases/tag/v0.2.0-preview.1). Both launchers contain the Linux server. They use port 8741 on the host’s loopback interface. They need internet for first-time setup. They do not install Docker or start automatically at login.
+[Download the desktop preview](https://github.com/jscr3ator/openbubbles-web/releases/tag/v0.2.0-preview.2). Both launchers contain the Linux server. They use port 8741 on the host’s loopback interface. They need internet for first-time setup. They do not install Docker or start automatically at login.
 
 **Preview status** — The launchers are unsigned and the Mac app is not notarized. Their setup logic was tested with simulated OS commands on Linux. Native launch, Apple sign-in and OS prompts still need testing on these platforms. If the OS blocks a download, keep its protections enabled and use the command-line or Docker option below. Compare the download to the release’s SHA256SUMS with `Get-FileHash .\OpenBubbles-Web-Windows.exe` in PowerShell or `shasum -a 256 OpenBubbles-Web-Mac.zip` in Terminal.
 
@@ -85,6 +85,15 @@ Protect the state directory (`~/.local/share/openbubbles-web/data/` for the inst
 - **Sign out every browser** by rotating the key. Stop the service, move `access-key` out of the state directory to a private location, then restart. The server generates a new key.
 - **Remembered sign-in** uses a random HttpOnly, SameSite=Strict cookie. The server stores a keyed digest and renews the session for up to 400 days when you return. Clearing cookies, closing private browsing, or browser privacy limits can end a session sooner.
 
+## Notifications
+
+Open **Settings → Notifications → Messages and FaceTime**, choose **Allow** in the browser, then use **Send Test Notification**. The test stays on this browser and sends no iMessage. Enable alerts separately for localhost and your private HTTPS address on each device.
+
+- Alerts appear for new incoming messages and FaceTime calls when no inbox tab has focus. Click a message alert to open its conversation. Clicking a call alert brings up the call controls.
+- **Show names and previews** starts off. Turning it on can show names and message text on your lock screen. Invisible Ink stays covered. History imports, outgoing messages and typing indicators do not trigger alerts.
+- Keep a signed-in tab open. A closed or suspended tab cannot receive live updates. There is no external push service. Browsers and operating systems can silence notifications through site permissions, Focus or Do Not Disturb.
+- If blocked, allow notifications in the browser’s site settings and enable them again in OpenBubbles. If a message alert is too old or the host has restarted, open the conversation from the inbox instead.
+
 ## Sync and appearance
 
 Open the gear above Search on desktop or **Settings** below the mobile conversation list. Choose System, Light, or Dark. Outgoing read receipts for direct chats start off. To enable them, use **Messages → Send read receipts**.
@@ -156,7 +165,7 @@ dart test/native_test.dart
 
 These checks cover the HTTP API, sessions, message construction and decoding, persistence, and duplicate handling. Native checks require the built release library and FFmpeg. Live delivery needs your own hardware activation and Apple Account.
 
-For desktop and mobile regression tests, install `playwright-core`, set `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH` to Chromium, and run `node test/browser_test.cjs`. For screenshots, see [Recreate the gallery](layouts/README.md#recreate-the-gallery).
+For desktop and mobile regression tests, install `playwright-core`, set `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH` to Chromium, and run `node test/browser_test.cjs`. Run `node test/notifications_test.cjs` with the same setup for the notification service worker. For screenshots, see [Recreate the gallery](layouts/README.md#recreate-the-gallery).
 
 ### Package a Linux release
 

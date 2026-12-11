@@ -52,6 +52,10 @@ Future<void> main() async {
     signal: (chat, data) async {},
     movePin: (chat, before) {},
     newConversation: (addresses) async => {'count': addresses.length},
+    alerts: (since, preview) => [
+      {'id': 2, if (preview) 'body': 'Hello'}
+    ],
+    alertChat: (id) => id == 2 ? {'id': 'chat+1'} : null,
     changes: (previous) async => previous == 1 ? changed.future : 1,
     accountStatus: () => {'stage': 'hardware'},
     setup: (data) async => {'stage': 'account'},
@@ -373,6 +377,19 @@ Future<void> main() async {
     final update = call('/api/changes?since=1', auth: key);
     changed.complete(2);
     check((await update).$2 == '{"revision":2}', 'Wake waiting client');
+    check(
+        (await call('/api/changes?alerts=preview', auth: key)).$2 ==
+            '{"revision":1}',
+        'No alerts on first load');
+    check(
+        (await call('/api/changes?since=1&alerts=private', auth: key)).$2 ==
+            '{"revision":2,"alerts":[{"id":2}]}',
+        'No message text by default');
+    check(
+        (await call('/api/alert-chat?id=2')).$1 == 401 &&
+            (await call('/api/alert-chat?id=2', auth: key)).$1 == 200 &&
+            (await call('/api/alert-chat?id=9', auth: key)).$1 == 404,
+        'Private notification navigation');
     for (final invalid in [
       [
         {

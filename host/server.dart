@@ -119,6 +119,8 @@ const assets = {
   '/features.js': ('features.js', 'application/javascript'),
   '/media.js': ('media.js', 'application/javascript'),
   '/media.css': ('media.css', 'text/css'),
+  '/sw.js': ('sw.js', 'application/javascript'),
+  '/notifications.js': ('notifications.js', 'application/javascript'),
   '/app.js': ('app.js', 'application/javascript'),
 };
 
@@ -140,6 +142,8 @@ Future<HttpServer> serveInbox({
   Row? Function(String hash)? portrait,
   String? Function(String chat, String? art, List<int>? photo)? setPortrait,
   Future<int> Function(int? previous)? changes,
+  List<Row> Function(int since, bool previews)? alerts,
+  Row? Function(int revision)? alertChat,
   void Function(String chat, bool pinned)? setPinned,
   void Function(String chat, String before)? movePin,
   List<Row> Function(String term)? contacts,
@@ -179,7 +183,7 @@ Future<HttpServer> serveInbox({
       ..set('X-Content-Type-Options', 'nosniff')
       ..set('Referrer-Policy', 'no-referrer')
       ..set('Content-Security-Policy',
-          "default-src 'none'; style-src 'self'; font-src 'self'; script-src 'self'; connect-src 'self'; img-src 'self' blob: data:; media-src blob: 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'");
+          "default-src 'none'; style-src 'self'; font-src 'self'; script-src 'self'; worker-src 'self'; connect-src 'self'; img-src 'self' blob: data:; media-src blob: 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'");
     try {
       final path = request.uri.path;
       final asset = assets[path] ??
@@ -429,11 +433,28 @@ Future<HttpServer> serveInbox({
       } else if (path == '/api/changes' &&
           request.method == 'GET' &&
           changes != null) {
+        final since = int.tryParse(request.uri.queryParameters['since'] ?? '');
+        final mode = request.uri.queryParameters['alerts'];
+        final revision = await changes(since);
+        if (auth == null && !sessions.valid(token)) {
+          throw const WebProblem(401, 'Browser session ended.');
+        }
+        checkAccess();
         result = {
-          'revision': await changes(
-              int.tryParse(request.uri.queryParameters['since'] ?? '')),
+          'revision': revision,
+          if (since != null &&
+              alerts != null &&
+              mode != null &&
+              since < revision)
+            'alerts': alerts(since, mode == 'preview'),
           if (callStatus != null) 'call': callStatus(),
         };
+      } else if (path == '/api/alert-chat' &&
+          request.method == 'GET' &&
+          alertChat != null) {
+        final id = int.tryParse(request.uri.queryParameters['id'] ?? '');
+        result = (id == null ? null : alertChat(id)) ??
+            (throw const WebProblem(404, 'This notification has expired.'));
       } else if (path == '/api/chats' && request.method == 'POST') {
         final data = await readBody(request);
         final address = data['address'], recipients = data['recipients'];

@@ -53,12 +53,21 @@ Future<void> main() async {
                           underline: false,
                           strikethrough: false))))
             ]))));
+    final baseline = await store.changes(null);
     message.sentTimestamp = 1700000000000;
     await account.received(message);
     await account.received(message);
     final chat = store.chats(0).single;
     check(chat['name'] == 'friend@example.com' && chat['unread'] == true,
         'Incoming conversation');
+    final alert = store.alerts(baseline, false).single;
+    check(alert.length == 1 && alert.containsKey('id'),
+        'Private alert contains only a cursor');
+    check(
+        store.alertChat(alert['id'] as int)?['id'] == chat['id'] &&
+            store.alerts(baseline, true).single['body'] == 'hello' &&
+            store.chats(0).single['unread'] == true,
+        'Alerts do not read or duplicate messages');
     final rows = store.messages(chat['id'] as String, 0);
     check(rows.single['text'] == 'hello' && rows.single['mine'] == false,
         'Duplicate suppression');
@@ -142,6 +151,11 @@ Future<void> main() async {
             store.thread('other', root, 0).isEmpty,
         'Effect, thread count, chat isolation');
     store.setEffect(root, ink);
+    check(
+        store.alerts(baseline, true).length == 2 &&
+            store.alerts(baseline, true).first['body'] == 'Invisible ink' &&
+            store.alerts(baseline, true).last['body'] == 'Attachment',
+        'Ignore reactions and duplicates, conceal invisible ink, preview files');
     check(store.messages(id, 0).first['quote'] == 'Invisible ink',
         'Covered quote stays concealed');
     store.setEffect('new-reply', ink);

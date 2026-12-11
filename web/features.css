@@ -1114,7 +1114,10 @@ li:has(.quote) > .message-link {
   color: var(--tint);
   font-size: 1.1rem;
 }
-#read-receipts {
+#test-notification { margin: 0 12px; min-height: 36px; font-size: .8125rem }
+#notification-help { margin: 7px 12px 0 }
+#preview-setting { border-top: 1px solid var(--hairline) }
+#notification-settings input, #read-receipts {
   width: 1.2em;
   height: 1.2em;
   min-height: 0;

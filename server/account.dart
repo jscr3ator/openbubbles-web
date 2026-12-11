@@ -433,7 +433,7 @@ class Account {
     if (c.senderGuid != null)
       history.db.execute(
           'INSERT OR REPLACE INTO cloud_chat VALUES(?,?)', [c.senderGuid, id]);
-    history.saveMessage(
+    final inserted = history.saveMessage(
         msg.id,
         id,
         sender,
@@ -455,6 +455,7 @@ class Account {
     replayChanges(id, msg.id);
     if (history.withdrawn(msg.id)) return;
     history.setEffect(msg.id, normal.effect);
+    if (inserted && !mine) history.incoming(id, msg.id);
     if (normal.replyGuid != null)
       history.linkReply(msg.id, normal.replyGuid!, normal.replyPart);
     for (var i = 0; i < normal.parts.field0.length; i++) {
