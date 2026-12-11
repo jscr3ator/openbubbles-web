@@ -33,7 +33,7 @@ async function check(browser, mobile) {
     "Eden Frost",
     "Lauren Ulrick",
     "Justin Bell",
-    "Jordan Park",
+    "Jordan" + " Very Long Contact Name".repeat(7),
   ];
   const now = Date.now(),
     chats = people.map((name, i) => ({
@@ -69,7 +69,7 @@ async function check(browser, mobile) {
     actions = [],
     callActions = [],
     files = [],
-    failSend = false;
+    failSend = false, failFile = true;
   let waitingForChange, revision = 1, replies = [];
   let rechecks = 0;
   const syncState = {phase:"complete", unmatched:2, last:new Date(now).toISOString(), library:{conversations:9,messages:124,attachments:12},devices:[]};
@@ -106,6 +106,12 @@ async function check(browser, mobile) {
         break;
       case "/api/chats":
         result = chats;
+        break;
+      case "/api/contacts":
+        result = [
+          {name:"Jordan Park", address:"mailto:" + "j".repeat(64) + "@example.com"},
+          {name:people[8],address:"tel:+15555550123"},
+        ];
         break;
       case "/api/search":
         result = {
@@ -166,7 +172,11 @@ async function check(browser, mobile) {
         }
         break;
       case "/api/files":
-        files.push({ kind: url.searchParams.get("kind"), bytes: req.postDataBuffer().length });
+        if (failFile && url.searchParams.get("name")==="second.png") {
+          failFile = false;
+          return route.fulfill({status:503,json:{error:"Temporary upload failure"}});
+        }
+        files.push({ kind: url.searchParams.get("kind"), bytes: req.postDataBuffer().length, name:url.searchParams.get("name") });
         result = { queued: true };
         break;
       case "/api/changes":
@@ -267,6 +277,23 @@ async function check(browser, mobile) {
   await Promise.all([page.waitForResponse(res => res.url().endsWith("/api/sync")), at("sync-recheck").click()]);
   assert.equal(rechecks,1);
   await at("settings").getByRole("button",{name:"Close settings"}).click();
+  const fits = async id => assert(await at(id).evaluate(el => el.scrollWidth <= el.clientWidth), id + " has horizontal overflow");
+  await fits("chats");
+  await at("new-chat").click();
+  await at("address").fill("Jordan");
+  await at("contact-choices").getByRole("option").nth(1).waitFor();
+  await fits("contact-choices");
+  await fits("recipient");
+  await snapshot("contact-picker");
+  await at("address").press("ArrowDown");
+  await at("address").press("Enter");
+  await at("recipients").getByRole("button",{name:/@example.com/}).waitFor();
+  await at("address").fill("Jordan");
+  await at("contact-choices").getByRole("option").click();
+  assert.equal(await at("recipients").getByRole("button").count(),2);
+  await fits("recipients");
+  await fits("recipient");
+  await at("cancel").click();
   await at("manage-pins").click();
   await page.getByRole("button", { name: "Pin Eden Frost", exact: true }).click();
   await page.getByRole("button", { name: "Unpin Eden Frost", exact: true }).waitFor();
@@ -527,6 +554,36 @@ async function check(browser, mobile) {
   await (await chooser).setFiles({name:"note.txt",mimeType:"text/plain",buffer:Buffer.from("photo gallery file picker")});
   await at("file-sheet").getByText(/note.txt/).waitFor();
   await at("file-sheet").getByRole("button", {name:"Cancel"}).click();
+  const png = (await fs.readFile(path.join(__dirname,"../web/portraits/fox.png"))).toString("base64");
+  const transfer = (type, names) => page.evaluate(({type,names,png}) => {
+    const data = new DataTransfer();
+    if (names === "link") data.setData("text/uri-list","https://example.invalid/image.png");
+    else if (names) for (const name of names) {
+      data.items.add(new File([Uint8Array.from(atob(png), c=>c.charCodeAt(0))],name,{type:"image/png"}));
+    } else data.setData("text/html",'<img src="data:image/png;base64,'+png+'">');
+    const opts = {bubbles:true,cancelable:true};
+    const event = type === "paste" ? new ClipboardEvent(type,{...opts,clipboardData:data}) :
+      new DragEvent(type,{...opts,dataTransfer:data});
+    return !document.getElementById("history").dispatchEvent(event);
+  },{type,names,png});
+  assert(await transfer("paste",["first.png"]));
+  await page.waitForFunction(()=>document.querySelector("#file-previews img")?.naturalWidth > 0);
+  await snapshot("photo-preview");
+  await at("file-sheet").getByRole("button",{name:"Cancel"}).click();
+  assert(await transfer("paste",null));
+  await at("file-previews").getByRole("img").waitFor();
+  await page.keyboard.press("Escape");
+  assert(await transfer("drop",["first.png","second.png","extra.png"]));
+  await at("file-previews").getByRole("button",{name:"Remove extra.png"}).click();
+  await at("file-send").click();
+  await at("file-error").getByText(/Temporary upload failure/).waitFor();
+  assert.equal(await at("file-previews").getByRole("img").count(),1);
+  await at("file-send").click();
+  await at("file-sheet").waitFor({state:"hidden"});
+  assert.deepEqual(files.slice(2).map(file=>file.name),["first.png","second.png"]);
+  assert(await transfer("drop","link"));
+  await at("status").getByText(/Only a link/).waitFor();
+  assert(await at("file-sheet").isHidden());
   const composite = {
     id: "composite",
     text: "One wave",
@@ -564,9 +621,35 @@ async function check(browser, mobile) {
   await row("emoji-only").locator(".emoji-only").waitFor();
   const gesture = {pointerId:3,pointerType:"touch",isPrimary:true,clientY:50};
   const line = part.locator(".bubble-line");
+  await fits("history");
+  assert.equal(await page.locator(".message-more").count(),0);
+  await line.scrollIntoViewIfNeeded();
+  const box = await part.locator(".bubble").boundingBox();
+  const x = box.x + box.width / 2, y = box.y + box.height / 2;
+  if (mobile) {
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send("Input.dispatchTouchEvent",{type:"touchStart",touchPoints:[{x,y}]});
+    await at("tapbacks").waitFor();
+    await cdp.send("Input.dispatchTouchEvent",{type:"touchEnd",touchPoints:[]});
+    await cdp.detach();
+  } else {
+    await page.mouse.move(x,y);
+    await page.mouse.down();
+    await at("tapbacks").waitFor();
+    await page.mouse.up();
+  }
+  await at("action-text").getByText("wave").waitFor();
+  await page.keyboard.press("Escape");
+  await line.dispatchEvent("pointerdown",{...gesture,clientX:170});
+  await line.dispatchEvent("pointercancel",gesture);
+  await page.waitForTimeout(500);
+  assert(await at("message-sheet").isHidden());
   await line.dispatchEvent("pointerdown",{...gesture,clientX:170});
   await line.dispatchEvent("pointermove",{...gesture,clientX:70});
   await part.locator(".message-time").waitFor();
+  await fits("history");
+  assert(await at("messages").evaluate(list => [...list.querySelectorAll(".message-time")].every(time =>
+    time.getBoundingClientRect().right <= list.getBoundingClientRect().right + 1)));
   await line.dispatchEvent("pointerup",{...gesture,clientX:70});
   await part.locator(".message-time").waitFor({state:"hidden"});
   const letters = part.locator(".effect-letter");

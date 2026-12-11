@@ -103,7 +103,7 @@ aside { position:relative; min-width:0; min-height:0; display:grid; grid-templat
 #search { min-height:30px; padding:0 8px 0 28px; border:0; border-radius:8px; background:var(--field); font-size:.8125rem }
 #search:focus-visible { outline:3px solid color-mix(in srgb,var(--accent) 45%,transparent); outline-offset:0 }
 #search::placeholder { color:var(--muted) }
-#chats, #history { overflow:auto; overscroll-behavior:contain; scrollbar-width:thin }
+#chats, #history { min-width:0; overflow-y:auto; overflow-x:hidden; overscroll-behavior:contain; scrollbar-width:thin }
 #chats { grid-row:2; grid-column:1/-1; padding:4px 10px 10px }
 #recent-chats, #more-chats { grid-column:1/-1; justify-self:center; margin:2px 0 6px }
 
@@ -115,11 +115,11 @@ aside { position:relative; min-width:0; min-height:0; display:grid; grid-templat
 .chat + .chat::before { content:""; position:absolute; inset:0 10px auto 70px; height:1px; background:var(--hairline); pointer-events:none }
 .chat[aria-current=true]::before, .chat[aria-current=true] + .chat::before { opacity:0 }
 @media (hover:hover) { .chat:hover::before, .chat:hover + .chat::before { opacity:0 } }
-.summary { flex:1; min-width:0; display:grid; gap:2px }
-.summary-top { display:flex; align-items:baseline; justify-content:space-between; gap:8px }
+.summary { flex:1; min-width:0; display:grid; grid-template-columns:minmax(0,1fr); gap:2px }
+.summary-top { min-width:0; display:flex; align-items:baseline; justify-content:space-between; gap:8px }
 .chat-name { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:.8125rem; font-weight:600 }
 .preview { display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; overflow:hidden; font-size:.8125rem; line-height:1.3; color:var(--muted); overflow-wrap:anywhere }
-.list-time { flex:none; font-size:.75rem; color:var(--muted); font-variant-numeric:tabular-nums }
+.list-time { flex:none; white-space:nowrap; font-size:.75rem; color:var(--muted); font-variant-numeric:tabular-nums }
 .chat[aria-current=true] :is(.preview,.list-time) { color:#ffffffd9 }
 .unread { position:absolute; left:6px; top:50%; width:9px; height:9px; transform:translateY(-50%); border-radius:50%; background:#0a84ff }
 .chat[aria-current=true] .unread { background:#fff }
@@ -163,7 +163,7 @@ footer { grid-column:1/-1; display:flex; align-items:center; justify-content:spa
 .thread-head:has(#info[hidden]) .identity { visibility:hidden }
 .thread-head .avatar { width:28px; height:28px; font-size:.6875rem }
 .thread-head .mini-avatar { font-size:0 }
-.thread-name { display:flex; align-items:center; gap:3px; min-width:0 }
+.thread-name { max-width:100%; display:flex; align-items:center; gap:3px; min-width:0 }
 #title { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:.875rem; font-weight:600 }
 .thread-name svg { display:none; width:10px; height:10px; color:var(--muted) }
 #info { flex:none; width:32px; height:32px; color:var(--muted) }
@@ -189,7 +189,7 @@ footer { grid-column:1/-1; display:flex; align-items:center; justify-content:spa
 #messages .date-divider + li { margin-top:6px }
 #messages > .empty { align-self:center; max-width:none; margin:22vh 0 0 }
 .sender { display:block; margin:0 0 2px 13px; font-size:.6875rem; color:var(--muted); overflow-wrap:anywhere }
-.bubble-line { position:relative; display:flex; align-items:center }
+.bubble-line { touch-action:pan-y pinch-zoom; position:relative; display:flex; align-items:center }
 .mine .bubble-line { justify-content:flex-end }
 .bubble { position:relative; z-index:0; isolation:isolate; width:fit-content; max-width:100%; min-width:0; padding:6px 12px 7px; border-radius:18px; --paint:var(--bubble); background:var(--paint); color:var(--ink); font-size:.875rem; line-height:1.34; white-space:pre-wrap; overflow-wrap:anywhere }
 .mine .bubble { --paint:var(--mine); color:#fff }
@@ -197,9 +197,9 @@ footer { grid-column:1/-1; display:flex; align-items:center; justify-content:spa
 /* Tail: painted bubble lobe, then a surface-colored cutout. */
 .last .bubble::before, .last .bubble::after { content:""; position:absolute; z-index:-1; bottom:0; height:20px; pointer-events:none }
 .last .bubble::before { left:-7px; width:20px; background:var(--paint); border-bottom-right-radius:16px 14px }
-.last .bubble::after { left:-26px; width:26px; background:var(--surface); border-bottom-right-radius:10px }
+.last .bubble::after { left:-10px; width:10px; background:var(--surface); border-bottom-right-radius:10px }
 .mine.last .bubble::before { left:auto; right:-7px; border-bottom-right-radius:0; border-bottom-left-radius:16px 14px }
-.mine.last .bubble::after { left:auto; right:-26px; border-bottom-right-radius:0; border-bottom-left-radius:10px }
+.mine.last .bubble::after { left:auto; right:-10px; border-bottom-right-radius:0; border-bottom-left-radius:10px }
 .highlight .bubble { outline:2px solid var(--accent); outline-offset:3px }
 .meta { margin:3px 6px 0; font-size:.6875rem; font-weight:500; color:var(--muted) }
 .mine .meta { text-align:right }
@@ -344,7 +344,7 @@ dialog section:first-of-type h3 { margin-top:4px }
 .to-field label { flex:none; margin:0; font-size:.875rem; font-weight:400; color:var(--muted) }
 #address { border:0; background:transparent; padding-left:2px }
 #address:focus-visible { outline:0 }
-.to-field:has(+ #address-error:not(:empty)) { box-shadow:0 0 0 1px var(--danger) }
+.to-field:has(~ #address-error:not(:empty)) { box-shadow:0 0 0 1px var(--danger) }
 .actions { display:flex; justify-content:flex-end; gap:8px; margin-top:20px }
 .actions button { min-width:84px; min-height:30px; padding:5px 14px; font-size:.875rem }
 
@@ -453,9 +453,9 @@ dialog section:first-of-type h3 { margin-top:4px }
 
 /* Touch targets */
 @media (pointer:coarse) {
-  .bubble-line { touch-action:pan-y pinch-zoom }
+  #messages .bubble { -webkit-touch-callout:none; -webkit-user-select:none; user-select:none }
   .bubble-line .reply-action { opacity:0; pointer-events:none; width:40px; height:40px; margin-inline:2px }
-  .bubble-line.actions-open .reply-action, .bubble-line .reply-action:focus-visible { opacity:1; pointer-events:auto }
+  .bubble-line .reply-action:focus-visible { opacity:1; pointer-events:auto }
   #send::before, #attach::before, .icon-button::before, #new-chat::before { content:""; position:absolute; inset:-8px }
   #attach, .icon-button, #new-chat { position:relative }
   .small-action { min-height:36px; padding-inline:14px }

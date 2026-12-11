@@ -335,27 +335,18 @@ aside footer {
   font-style: italic;
   opacity: 0.75;
 }
-.message-more {
-  opacity: 0;
-  position: absolute;
-  left: calc(100% + 26px);
-  top: 50%;
-  transform: translateY(-50%);
-  color: var(--muted);
-  background: var(--field);
-  border-radius: 99px;
-  font-size: 0.65rem;
-  padding: 5px 6px;
+/* Keep the keyboard shortcut in the tab order without a second hover control. */
+.message-actions-key {
+  position:absolute;
+  right:0;
+  z-index:2;
+  background:var(--group);
+  color:var(--tint);
+  box-shadow:var(--menu-shadow);
+  font-size:.8125rem;
+  padding:6px 10px;
 }
-.mine .message-more {
-  left: auto;
-  right: calc(100% + 26px);
-}
-.bubble-line:hover .message-more,
-.bubble-line.actions-open .message-more,
-.message-more:focus-visible {
-  opacity: 1;
-}
+.message-actions-key:not(:focus-visible) { overflow:hidden; clip-path:inset(50%); width:1px; height:1px; padding:0; pointer-events:none }
 .reaction-badge {
   position:absolute;
   display:flex;
@@ -983,7 +974,7 @@ li:has(.quote) > .message-link {
 }
 #messages .with-quote .bubble-line {
   width: fit-content;
-  max-width: var(--reply-width, min(72%, 560px));
+  max-width:min(var(--reply-width, 72%), calc(100% - var(--time-space) - 25px));
   padding: 0;
 }
 #messages .with-quote.mine .bubble-line {
@@ -992,6 +983,7 @@ li:has(.quote) > .message-link {
 #messages .with-quote.quote-incoming:not(.mine) .bubble-line { margin-left: 25px }
 #messages .with-quote.quote-outgoing.mine .bubble-line { margin-right: 25px }
 #messages .with-quote .quote {
+  max-width:calc(100% - var(--time-space));
   margin-inline: 0 auto;
 }
 #messages .with-quote.quote-outgoing .quote {
@@ -1065,7 +1057,23 @@ li:has(.quote) > .message-link {
   color: var(--muted);
   font-size: 0.8rem;
 }
+#recipient-form { grid-template-columns:minmax(0,1fr) }
+#contact-choices, #recipients { overflow-x:hidden; overflow-y:auto; overscroll-behavior:contain }
+#contact-choices { max-height:35dvh; border-radius:12px; background:var(--group) }
+#contact-choices:empty, #address-error:empty { display:none }
+#contact-choices button {
+  width:100%; display:flex; align-items:center; gap:10px;
+  background:none; border-radius:0; padding:9px 12px; text-align:left;
+}
+#contact-choices button + button { border-top:1px solid var(--hairline) }
+#contact-choices button:is(:hover,[aria-selected=true]) { background:var(--field) }
+#contact-choices .avatar { width:36px; height:36px }
+#contact-choices button > span:last-child { min-width:0; display:grid; gap:2px; grid-template-columns:minmax(0,1fr) }
+#contact-choices strong, .recipient-chip span { overflow:hidden; white-space:nowrap; text-overflow:ellipsis }
+#contact-choices strong { font-size:.92rem; font-weight:550 }
+#contact-choices small { color:var(--muted); font-weight:400; overflow-wrap:anywhere }
 #recipients {
+  max-height:19dvh;
   display: flex;
   flex-wrap: wrap;
   gap: 4px;
@@ -1074,6 +1082,7 @@ li:has(.quote) > .message-link {
   display: none;
 }
 .recipient-chip {
+  display:flex; align-items:center; gap:6px; max-width:100%;
   background: var(--field);
   color: var(--tint);
   font-size: 0.82rem;
@@ -1216,13 +1225,18 @@ li:has(.quote) > .message-link {
   color: var(--ink);
 }
 .bubble.emoji-only::before, .bubble.emoji-only::after { display: none }
-#messages { container-type: inline-size }
+#messages { container-type:inline-size; --time-space: min(76px, 24cqi) }
+#messages.show-times .reply-action { visibility:hidden }
+.quoted-message { grid-template-columns:minmax(0,1fr) }
+.quote-label { overflow-wrap:anywhere }
 #messages li[data-message-id] { position:relative }
 .message-time {
   position:absolute;
   top:7px;
-  left:calc(100cqi - 67px);
-  width:67px;
+  left:calc(100cqi - var(--time-space) + 6px);
+  width:calc(var(--time-space) - 6px);
+  overflow:hidden;
+  text-overflow:ellipsis;
   font-size:.6875rem;
   text-align:right;
   font-variant-numeric:tabular-nums;
@@ -1235,15 +1249,15 @@ li:has(.quote) > .message-link {
 .with-quote .message-time { top:auto; bottom:8px }
 #messages.show-times .message-time { visibility:visible }
 #messages.show-times .mine > :is(.bubble-line,.meta,.message-link,.sender),
-#messages.show-times .quote-outgoing > .quote { translate:-76px 0 }
+#messages.show-times .quote-outgoing > .quote { translate:calc(-1 * var(--time-space)) 0 }
 @media (prefers-reduced-motion:no-preference) {
   #messages .mine > :is(.bubble-line,.meta,.message-link,.sender),
   #messages .quote-outgoing > .quote { transition:translate .16s ease-out }
 }
 @media (max-width:650px) {
+  #messages li[data-message-id]:not(.with-quote) { max-width:min(78%, calc(100% - var(--time-space))) }
   .bubble.emoji-only { font-size:3rem }
   .thread-name svg { display:block }
-  #messages.show-times .bubble-line :is(.message-more,.reply-action) { visibility:hidden }
 }
 
 /* Motion follows the interaction. Background refreshes keep the transcript still. */
@@ -1284,7 +1298,7 @@ li:has(.quote) > .message-link {
   #tapbacks button:nth-child(n+7) { animation-delay:95ms }
   .arriving { transform-origin:bottom left; animation:arrive .31s var(--glide) }
   .mine .arriving { transform-origin:bottom right }
-  .message-more { transition:opacity .16s ease-out }
+
   :is(.icon-button,#send,#mic,#back,.reaction-badge,.pinned .avatar,#call-actions > *,#tapbacks .tap-icon,.emoji-tile) {
     transition:scale .2s var(--settle), background-color .14s ease-out;
   }

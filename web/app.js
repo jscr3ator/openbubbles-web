@@ -74,7 +74,7 @@ async function request(path, options = {}) {
   const current = session;
   const result = await fetch(path, {
     ...options, redirect: "error", cache: "no-store",
-    headers: {Authorization: "Bearer " + current.key, ...(options.body && {"Content-Type": options.body instanceof Blob ? options.body.type : "application/json"})},
+    headers: {Authorization: "Bearer " + current.key, ...(options.body && {"Content-Type": options.body instanceof Blob ? (options.body.type || "application/octet-stream") : "application/json"})},
   });
   if (session !== current) throw new Error("Session closed.");
   if (!result.headers.get("Content-Type")?.includes("application/json"))
@@ -440,40 +440,46 @@ function renderMessages(rows, unreadLatest, live) {
   if (!items.length) $("messages").append(element("li", "empty", "No messages on this page."));
 }
 
-// Keep touch transcripts uncluttered. Tap a bubble for its action or swipe right to reply.
+// One gesture owns a press until it becomes a scroll, swipe or long press.
 let swipe;
 const transcript = $("messages");
-transcript.addEventListener("pointerdown", event => {
-  const line = event.target.closest(".bubble-line");
-  swipe = event.isPrimary && event.pointerType === "touch" && line && !event.target.closest("button")
-    ? {line, x:event.clientX, y:event.clientY, id:event.pointerId} : null;
-});
-transcript.addEventListener("pointermove", event => {
-  if (!swipe || swipe.id !== event.pointerId) return;
-  const distance = swipe.x - event.clientX;
-  if (distance < 12 || Math.abs(event.clientY-swipe.y) > distance) return;
-  transcript.classList.add("show-times");
-});
 function finishSwipe() {
+  clearTimeout(swipe?.timer);
   swipe = null;
   transcript.classList.remove("show-times");
 }
-transcript.addEventListener("pointercancel", finishSwipe);
-transcript.addEventListener("lostpointercapture", finishSwipe);
-transcript.addEventListener("pointerup", event => {
+transcript.addEventListener("pointerdown", event => {
+  finishSwipe();
+  const line = event.target.closest(".bubble-line");
+  if (!event.isPrimary || event.button !== 0 || !line ||
+      event.target.closest("a, audio, video, button:not(.media-preview)")) return;
+  const actions = line.querySelector(".message-actions-key");
+  if (!actions) return;
+  const start = swipe = {line, x:event.clientX, y:event.clientY, id:event.pointerId, touch:event.pointerType !== "mouse"};
+  start.timer = setTimeout(() => {
+    finishSwipe();
+    if (!line.isConnected || document.hidden || document.querySelector("dialog[open]")) return;
+    actions.click();
+  }, 450);
+});
+document.addEventListener("pointermove", event => {
+  if (!swipe || swipe.id !== event.pointerId) return;
+  const distance = swipe.x - event.clientX, dy = Math.abs(event.clientY - swipe.y);
+  if (Math.hypot(distance,dy) < 10) return;
+  clearTimeout(swipe.timer);
+  if (!swipe.touch || dy > Math.abs(distance)) return finishSwipe();
+  transcript.classList.toggle("show-times", distance > 12);
+});
+for (const event of ["pointercancel","lostpointercapture","visibilitychange"])
+  document.addEventListener(event, finishSwipe);
+window.addEventListener("blur", finishSwipe);
+$("history").addEventListener("scroll",finishSwipe);
+document.addEventListener("pointerup", event => {
   const start = swipe;
   finishSwipe();
-  if (!start || start.id !== event.pointerId || !start.line.isConnected) return;
-  const dx = event.clientX - start.x, dy = Math.abs(event.clientY - start.y);
-  for (const line of transcript.querySelectorAll(".actions-open")) {
-    if (line !== start.line) line.classList.remove("actions-open");
-  }
-  if (dx > 48 && dy < 26) {
-    start.line.classList.remove("actions-open");
+  if (!start?.touch || start.id !== event.pointerId || !start.line.isConnected) return;
+  if (event.clientX - start.x > 48 && Math.abs(event.clientY - start.y) < 26)
     start.line.querySelector(".reply-action")?.click();
-  } else if (Math.abs(dx) < 9 && dy < 9 && !window.getSelection()?.toString()) {
-    start.line.classList.toggle("actions-open");
-  }
 });
 
 async function loadHistory(offset = messageOffset, jump = false, readLatest = true) {
@@ -626,37 +632,97 @@ $("new-chat").onclick = () => {
   $("recipient").showModal();
   $("address").focus();
 };
-let contactTimer, chosenRecipients=[];
-function renderRecipients() {
-  $("recipients").replaceChildren(...chosenRecipients.map(address=>{
-    const b=element("button","recipient-chip",address+" ×");b.type="button";
-    b.setAttribute("aria-label","Remove "+address);b.onclick=()=>{chosenRecipients=chosenRecipients.filter(s=>s!==address);renderRecipients();};return b;
-  }));
-  $("address").required=!chosenRecipients.length;
-}
-$("add-recipient").onclick=()=>{
-  const value=$("address").value.trim();
-  if(!value)return;
-  if(!chosenRecipients.includes(value))chosenRecipients.push(value);
-  renderRecipients();$("address").value="";$("address").focus();
-};
-$("address").oninput = () => {
+let contactTimer, contactIndex = -1, chosenRecipients = [];
+const addressInput = $("address"), choices = $("contact-choices");
+function clearChoices() {
   clearTimeout(contactTimer);
-  const term = $("address").value.trim();
-  $("contact-choices").replaceChildren();
+  contactIndex = -1;
+  choices.replaceChildren();
+  addressInput.removeAttribute("aria-activedescendant");
+  addressInput.setAttribute("aria-expanded","false");
+}
+function renderRecipients() {
+  $("recipients").replaceChildren(...chosenRecipients.map(address => {
+    const b = element("button","recipient-chip");
+    b.type = "button";
+    b.append(element("span","",address), "×");
+    b.title = address;
+    b.setAttribute("aria-label","Remove " + address);
+    b.onclick = () => {
+      chosenRecipients = chosenRecipients.filter(s => s !== address);
+      renderRecipients();
+      addressInput.focus();
+    };
+    return b;
+  }));
+  addressInput.required = !chosenRecipients.length;
+}
+function addRecipient(value) {
+  if (!value) return;
+  if (!chosenRecipients.includes(value)) chosenRecipients.push(value);
+  clearChoices();
+  renderRecipients();
+  $("recipients").scrollTop = $("recipients").scrollHeight;
+  addressInput.value = $("address-error").textContent = "";
+  addressInput.focus();
+}
+$("add-recipient").onclick = () => addRecipient(addressInput.value.trim());
+addressInput.oninput = () => {
+  clearChoices();
+  $("address-error").textContent = "";
+  const term = addressInput.value.trim();
   if (!term) return;
   contactTimer = setTimeout(async () => {
     try {
       const rows = await request("api/contacts?" + new URLSearchParams({q:term}));
-      if ($("recipient").open && $("address").value.trim() === term) {
-        $("contact-choices").replaceChildren(...rows.map(row => new Option(row.name, clean(row.address))));
+      if (!$("recipient").open || addressInput.value.trim() !== term) return;
+      clearChoices();
+      for (const row of rows) {
+        const value = clean(row.address);
+        if (chosenRecipients.includes(value)) continue;
+        const item = element("button"), avatar = element("span"), label = element("span");
+        item.type = "button";
+        item.tabIndex = -1;
+        item.id = "choice-" + choices.childElementCount;
+        item.setAttribute("role","option");
+        item.setAttribute("aria-selected","false");
+        avatar.setAttribute("aria-hidden","true");
+        fillAvatar(avatar, chats.find(c => c.id === row.address) || {id:row.address,name:row.name});
+        label.append(element("strong","",row.name), element("small","",value));
+        item.append(avatar,label);
+        item.onclick = () => addRecipient(value);
+        choices.append(item);
       }
-    } catch (error) { if ($("recipient").open) status(error.message); }
+      addressInput.setAttribute("aria-expanded", String(!!choices.childElementCount));
+    } catch (error) {
+      if ($("recipient").open && addressInput.value.trim() === term) $("address-error").textContent = error.message;
+    }
   }, 120);
 };
+addressInput.onkeydown = e => {
+  const count = choices.childElementCount;
+  if (!count || e.isComposing) return;
+  if (e.key === "Escape") {
+    e.preventDefault();
+    clearChoices();
+  } else if (e.key === "Enter" && contactIndex >= 0) {
+    e.preventDefault();
+    choices.children[contactIndex].click();
+  } else if (e.key === "ArrowUp" || e.key === "ArrowDown") {
+    e.preventDefault();
+    choices.children[contactIndex]?.setAttribute("aria-selected","false");
+    contactIndex = e.key === "ArrowDown" ? (contactIndex + 1) % count : (contactIndex <= 0 ? count : contactIndex) - 1;
+    const item = choices.children[contactIndex];
+    item.setAttribute("aria-selected","true");
+    addressInput.setAttribute("aria-activedescendant",item.id);
+    item.scrollIntoView({block:"nearest"});
+  }
+};
 $("recipient").addEventListener("close", () => {
-  clearTimeout(contactTimer);chosenRecipients=[];renderRecipients();$("address").value="";
-  $("contact-choices").replaceChildren();
+  clearChoices();
+  chosenRecipients = [];
+  renderRecipients();
+  addressInput.value = "";
 });
 $("cancel").onclick = () => $("recipient").close();
 $("recipient-form").onsubmit = async event => {
@@ -879,65 +945,164 @@ document.addEventListener("pointerdown", event => {
   if (!attachMenu.hidden && !event.target.closest(".attach-wrap")) setAttachMenu(false);
 });
 picker.onchange = () => {
-  const file = picker.files[0];
-  if (!file || !active) return;
-  if (file.size > 50 * 1024 * 1024) { status("Maximum file size is 50 MB."); return; }
-  queueFile(file,picker.dataset.kind || null);
+  const files = Array.from(picker.files);
+  picker.value = "";
+  if (files.length) queueFile(files, picker.dataset.kind || null);
 };
-function queueFile(file,kind){
-  if(!active)return;
-  if (file.size > 50 * 1024 * 1024) { status("Maximum file size is 50 MB."); return; }
-  fileTarget = {chat: active, reply:replyTargets.get(active.id), parent: replyTargets.get(active.id)?.id, effect:draftEffects.get(active.id), kind, file};
-  $("file-description").textContent = file.name + " · " + active.name;
+const fileSheet = $("file-sheet"), previewList = $("file-previews");
+function releaseUploadPreviews() {
+  for (const img of previewList.querySelectorAll("img")) URL.revokeObjectURL(img.src);
+  previewList.replaceChildren();
+}
+function showUpload() {
+  releaseUploadPreviews();
+  const {files,chat} = fileTarget;
+  $("file-title").textContent = files.length === 1 ? "Send attachment" : "Send attachments";
+  $("file-description").textContent = files.length === 1 ? files[0].name + " · " + chat.name : "To " + chat.name;
+  $("file-send").textContent = files.length === 1 ? "Send" : "Send " + files.length;
+  for (const file of files) {
+    const photo = /^image\/(jpeg|png|gif|webp|avif|heif|heic|bmp)$/i.test(file.type) ||
+      /\.(jpe?g|png|gif|webp|avif|hei[fc]|bmp)$/i.test(file.name);
+    if (!photo && files.length === 1) continue;
+    const tile = element("div","upload-tile");
+    if (photo) {
+      const image = new Image();
+      image.alt = file.name;
+      image.src = URL.createObjectURL(file);
+      image.onerror = () => {
+        URL.revokeObjectURL(image.src);
+        image.replaceWith(element("span","",files.length === 1 ? "Preview unavailable" : file.name + " · Preview unavailable"));
+      };
+      tile.append(image);
+    } else tile.append(element("span","",file.name));
+    if (files.length > 1) {
+      const remove = element("button","icon-button","×");
+      remove.type = "button";
+      remove.setAttribute("aria-label","Remove " + file.name);
+      remove.onclick = () => {
+        files.splice(files.indexOf(file),1);
+        showUpload();
+      };
+      tile.append(remove);
+    }
+    previewList.append(tile);
+  }
+}
+function queueFile(value,kind = null) {
+  if (!active || fileSheet.open) return;
+  const files = Array.isArray(value) ? value : [value];
+  if (!files.length || files.some(f => !f.size)) return status("This file is empty. Choose a saved image or file.");
+  if (files.some(f => f.size > 50 * 1024 * 1024)) return status("Maximum file size is 50 MB per attachment.");
+  fileTarget = {chat:active, reply:replyTargets.get(active.id), effect:draftEffects.get(active.id), kind, files};
   $("file-error").textContent = "";
-  $("file-sheet").showModal();
+  showUpload();
+  fileSheet.showModal();
 }
-function queueTransferredFiles(event, transfer) {
-  if (!active || !transfer?.files.length || document.querySelector("dialog[open]")) return;
+function acceptsTransfer() {
+  return active && !$("inbox").hidden && $("thread").getClientRects().length && !document.querySelector("dialog[open]");
+}
+function queueTransferredFiles(event) {
+  const data = event.clipboardData || event.dataTransfer;
+  if (!data || !acceptsTransfer()) return;
+  const files = Array.from(data.files || []);
+  if (!files.length) {
+    for (const item of data.items || []) {
+      const file = item.kind === "file" && item.getAsFile();
+      if (file) files.push(file);
+    }
+  }
+  if (!files.length && data.types.includes("text/html")) {
+    // Templates stay inert. Never load a remote URL supplied by clipboard HTML.
+    const template = document.createElement("template");
+    template.innerHTML = data.getData("text/html");
+    const image = template.content.querySelector("img");
+    const src = image?.getAttribute("src") || "";
+    const inline = /^data:image\/(png|jpeg|webp|gif|avif);base64,/i.exec(src);
+    if (inline && !template.content.textContent.trim() && template.content.querySelectorAll("img").length === 1) {
+      event.preventDefault();
+      if (src.length > 70 * 1024 * 1024) return status("Maximum file size is 50 MB.");
+      try {
+        const raw = atob(src.slice(inline[0].length)), bytes = new Uint8Array(raw.length);
+        for (let i=0; i<raw.length; i++) bytes[i] = raw.charCodeAt(i);
+        files.push(new File([bytes],"image." + inline[1],{type:"image/" + inline[1]}));
+      } catch { return status("Couldn’t read the image. Try copying it again."); }
+    } else if (image && (event.type === "drop" || !data.getData("text/plain"))) {
+      event.preventDefault();
+      return status("Only an image link came through. Choose Copy image, then paste it here.");
+    }
+  }
+  if (!files.length && event.type === "drop" && data.types.includes("text/uri-list") && event.target !== $("draft")) {
+    event.preventDefault();
+    return status("Only a link came through. To attach a photo, copy the image or drop a saved file.");
+  }
+  if (!files.length) return;
   event.preventDefault();
-  if (transfer.files.length === 1) queueFile(transfer.files[0], null);
-  else status("Choose one attachment at a time.");
+  queueFile(files);
 }
-$("thread").addEventListener("dragover", event => {
-  if (active && event.dataTransfer.types.includes("Files")) event.preventDefault();
+document.addEventListener("paste", event => {
+  if (event.target !== $("draft") && event.target.closest?.("input,textarea,[contenteditable]")) return;
+  queueTransferredFiles(event);
 });
-$("thread").addEventListener("drop", event => queueTransferredFiles(event, event.dataTransfer));
-$("draft").addEventListener("paste", event => queueTransferredFiles(event, event.clipboardData));
+const threadPane = $("thread");
+threadPane.addEventListener("dragover", event => {
+  if (!acceptsTransfer() || !event.dataTransfer.types.some(t => ["Files","text/html","text/uri-list"].includes(t))) return;
+  event.preventDefault();
+  threadPane.classList.add("drop-ready");
+});
+threadPane.addEventListener("dragleave", event => {
+  if (!threadPane.contains(event.relatedTarget)) threadPane.classList.remove("drop-ready");
+});
+document.addEventListener("dragend", () => threadPane.classList.remove("drop-ready"));
+document.addEventListener("drop", event => {
+  threadPane.classList.remove("drop-ready");
+  if (threadPane.contains(event.target)) queueTransferredFiles(event);
+  if (event.dataTransfer?.types.includes("Files")) event.preventDefault();
+});
 $("file-form").onsubmit = async event => {
   event.preventDefault();
-  const target = fileTarget, current = session;
-  if (!target || $("file-send").disabled) return;
-  const {chat, parent, file} = target;
-  const query = new URLSearchParams({chat: chat.id, name: file.name});
-  if (parent) query.set("parent", parent);
-  if(target.reply?.part!=null)query.set("part", target.reply.part);
-  if(target.effect)query.set("effect",target.effect);
-  if(target.kind)query.set("kind",target.kind);
-  $("file-send").disabled = true;
-  $("file-send").textContent = "Sending…";
+  const target = fileTarget, current = session, send = $("file-send");
+  if (!target || send.disabled) return;
+  const {chat, reply, files} = target;
+  const total = files.length;
+  $("file-error").textContent = "";
+  send.disabled = true;
+  previewList.inert = true;
   try {
-    const res = await fetch("api/files?" + query, {method:"POST", redirect:"error", cache:"no-store", headers:{
-      Authorization:"Bearer " + current.key, "Content-Type":file.type || "application/octet-stream"
-    }, body:file});
-    const body = await res.json();
-    if (current !== session) return;
-    if (!res.ok) throw Error(body.error || "File could not be sent.");
-    if (replyTargets.get(chat.id)===target.reply) replyTargets.delete(chat.id);
-    if(draftEffects.get(chat.id)===target.effect)draftEffects.delete(chat.id);
-    showDraftEffect();
-    if (fileTarget === target) $("file-sheet").close();
-    if (active === chat) { renderReply(); await loadHistory(0, true); }
+    while (files.length && fileTarget === target && fileSheet.open && current === session) {
+      const file = files[0], query = new URLSearchParams({chat:chat.id, name:file.name});
+      if (reply?.id) query.set("parent", reply.id);
+      if (reply?.part != null) query.set("part", reply.part);
+      if (target.effect) query.set("effect", target.effect);
+      if (target.kind) query.set("kind", target.kind);
+      send.textContent = total === 1 ? "Sending…" : "Sending " + (total - files.length + 1) + " of " + total;
+      await request("api/files?" + query, {method:"POST", body:file});
+      files.shift();
+      if (replyTargets.get(chat.id) === reply) replyTargets.delete(chat.id);
+      if (draftEffects.get(chat.id) === target.effect) draftEffects.delete(chat.id);
+      if (active === chat) { renderReply(); showDraftEffect(); }
+    }
+    if (fileTarget === target) fileSheet.close();
   } catch (error) {
     if (current === session) {
       const message = error.message + " Check the conversation before retrying.";
-      if ($("file-sheet").open) $("file-error").textContent = message; else status(message);
+      if (fileTarget === target && fileSheet.open) {
+        showUpload();
+        $("file-error").textContent = message;
+      } else status(message);
     }
   } finally {
-    $("file-send").disabled = false;
-    $("file-send").textContent = "Send";
+    send.disabled = false;
+    previewList.inert = false;
+    if (current === session && active === chat && files.length < total)
+      loadHistory(0,true).catch(error => status(error.message));
   }
 };
-$("file-sheet").onclose = () => { fileTarget = null; picker.value = ""; $("file-description").textContent = ""; };
+fileSheet.onclose = () => {
+  if (fileSheet.open) return;
+  releaseUploadPreviews();
+  fileTarget = null;
+  $("file-description").textContent = "";
+};
 
 function clean(address) { return (address || "").replace(/^(tel:|mailto:)/,""); }
 const portraits = new Map();

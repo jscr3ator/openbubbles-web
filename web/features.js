@@ -66,6 +66,7 @@ function clearLibrary() {
 function pickFile(accept, kind) {
   picker.value = "";
   picker.accept = accept;
+  picker.multiple = !kind;
   picker.dataset.kind = kind || "";
   picker.click();
 }
@@ -498,7 +499,7 @@ function decorateMessage(row, li, bubble, openingUnread) {
     bubble.classList.add("withdrawn");
     return;
   }
-  const more = element("button", "message-more", "•••");
+  const more = element("button", "message-actions-key", "Actions");
   more.setAttribute("aria-label", "Message actions");
   more.onclick = () => openMessageActions(row, bubble);
   li.querySelector(".bubble-line").append(more);
@@ -537,7 +538,8 @@ function decorateMessage(row, li, bubble, openingUnread) {
   }
 }
 function openMessageActions(row, bubble) {
-  if (actionPending) return;
+  finishSwipe();
+  if (actionPending || actionSheet.open) return;
   actionRow = row;
   actionChat = active;
   $("action-text").textContent = effectFor(row.effect)?.name === "Invisible Ink" ? "Invisible ink" : row.text || row.files?.[0]?.name || "Attachment";
