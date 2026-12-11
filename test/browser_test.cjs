@@ -70,7 +70,7 @@ async function check(browser, mobile) {
     callActions = [],
     files = [],
     failSend = false, failFile = true;
-  let waitingForChange, revision = 1, replies = [];
+  let waitingForChange, revision = 1, replies = [], holdReaction, photoPreview;
   let rechecks = 0;
   const syncState = {phase:"complete", unmatched:2, last:new Date(now).toISOString(), library:{conversations:9,messages:124,attachments:12},devices:[]};
   await page.route("**/*", async (route) => {
@@ -193,11 +193,18 @@ async function check(browser, mobile) {
         chat.name = chat.group_name = req.postDataJSON().name;
         result = {group_name:chat.group_name};
         break;
-      case "/api/action":
-        actions.push(req.postDataJSON());
-        if (actions.at(-1).id === "dog") messages.find(m => m.id === "dog").reactions = [{sender:"me",icon:"❤️"}];
+      case "/api/action": {
+        const action = req.postDataJSON();
+        actions.push(action);
+        if (action.action === "react") {
+          if (holdReaction && !await holdReaction)
+            return route.fulfill({status:502,json:{error:"iMessage could not deliver this action."}});
+          messages.find(m => m.id === action.id).reactions = action.enabled
+            ? [{sender:"me",icon:action.icon,part:action.part}] : [];
+        }
         result = { submitted: true };
         break;
+      }
       case "/api/call": {
         const { action, guest } = req.postDataJSON();
         if (action === "admit") assert.equal(guest,"guest");
@@ -232,6 +239,9 @@ async function check(browser, mobile) {
         };
         break;
       case "/api/attachment":
+        if (url.searchParams.get("id") === "photo")
+          return route.fulfill({contentType:"image/jpeg",body:photoPreview});
+        // fall through
       case "/api/gif":
       case "/api/portrait":
         if (req.method() === "POST") {
@@ -278,7 +288,22 @@ async function check(browser, mobile) {
   assert.equal(rechecks,1);
   await at("settings").getByRole("button",{name:"Close settings"}).click();
   const fits = async id => assert(await at(id).evaluate(el => el.scrollWidth <= el.clientWidth), id + " has horizontal overflow");
-  await fits("chats");
+  async function checkList() {
+    await fits("chats");
+    assert(await at("chats").evaluate(list => {
+      const rows = [...list.querySelectorAll(".chat:not(.pinned)")];
+      const edge = rows[0].querySelector(".list-time").getBoundingClientRect().right;
+      return !list.scrollLeft && rows.every(row => {
+        const time = row.querySelector(".list-time").getBoundingClientRect();
+        const pin = row.parentElement.querySelector(":scope > .row-pin");
+        const limit = pin ? pin.getBoundingClientRect().left : list.getBoundingClientRect().right;
+        return Math.abs(time.right - edge) < 1 && time.right <= limit &&
+          row.querySelector(".chat-name").getBoundingClientRect().right <= time.left &&
+          row.querySelector(".avatar").getBoundingClientRect().left >= list.getBoundingClientRect().left;
+      });
+    }), "Names, timestamps, avatars and pin controls stay within their columns");
+  }
+  await checkList();
   await at("new-chat").click();
   await at("address").fill("Jordan");
   await at("contact-choices").getByRole("option").nth(1).waitFor();
@@ -295,6 +320,7 @@ async function check(browser, mobile) {
   await fits("recipient");
   await at("cancel").click();
   await at("manage-pins").click();
+  await checkList();
   await page.getByRole("button", { name: "Pin Eden Frost", exact: true }).click();
   await page.getByRole("button", { name: "Unpin Eden Frost", exact: true }).waitFor();
   await at("manage-pins").click();
@@ -392,10 +418,25 @@ async function check(browser, mobile) {
   await page.mouse.click(3,3);
   await at("message-sheet").waitFor({state:"hidden"});
   await row("dog").locator(".bubble").dispatchEvent("contextmenu");
+  let confirmReaction;
+  holdReaction = new Promise(resolve => { confirmReaction = resolve; });
   await at("tapbacks").getByRole("button", { name: "Add ❤️" }).click();
   await at("message-sheet").waitFor({ state: "hidden" });
+  await row("dog").locator(".reaction-badge.pending").waitFor();
+  await row("dog").locator(".bubble").dispatchEvent("contextmenu");
+  assert(await at("message-sheet").isHidden());
+  messages[2].replyCount++;
+  await page.evaluate(() => loadHistory());
+  await row("dog").locator(".reaction-badge.pending").waitFor();
+  await row("reply").locator(".bubble").dispatchEvent("contextmenu");
+  await at("tapbacks").waitFor();
   assert.deepEqual(actions, [{ id: "dog", action: "react", icon: "❤️", enabled: true }]);
-  await row("dog").locator(".reaction-badge.own.added").waitFor();
+  messages[2].replyCount--;
+  confirmReaction(true);
+  holdReaction = null;
+  await row("dog").locator(".reaction-badge.own.added:not(.pending)").waitFor();
+  assert(await at("message-sheet").isVisible());
+  await page.keyboard.press("Escape");
   await row("dog").locator(".reaction-badge").click();
   assert.equal(await at("tapbacks").getByRole("button",{name:"Remove ❤️"}).getAttribute("aria-pressed"),"true");
   await page.keyboard.press("Escape");
@@ -623,21 +664,24 @@ async function check(browser, mobile) {
   const line = part.locator(".bubble-line");
   await fits("history");
   assert.equal(await page.locator(".message-more").count(),0);
-  await line.scrollIntoViewIfNeeded();
-  const box = await part.locator(".bubble").boundingBox();
-  const x = box.x + box.width / 2, y = box.y + box.height / 2;
-  if (mobile) {
-    const cdp = await page.context().newCDPSession(page);
-    await cdp.send("Input.dispatchTouchEvent",{type:"touchStart",touchPoints:[{x,y}]});
-    await at("tapbacks").waitFor();
-    await cdp.send("Input.dispatchTouchEvent",{type:"touchEnd",touchPoints:[]});
-    await cdp.detach();
-  } else {
-    await page.mouse.move(x,y);
-    await page.mouse.down();
-    await at("tapbacks").waitFor();
-    await page.mouse.up();
+  async function holdMessage(target) {
+    await target.scrollIntoViewIfNeeded();
+    const box = await target.boundingBox();
+    const x = box.x + box.width / 2, y = box.y + box.height / 2;
+    if (mobile) {
+      const cdp = await page.context().newCDPSession(page);
+      await cdp.send("Input.dispatchTouchEvent",{type:"touchStart",touchPoints:[{x,y}]});
+      await at("tapbacks").waitFor();
+      await cdp.send("Input.dispatchTouchEvent",{type:"touchEnd",touchPoints:[]});
+      await cdp.detach();
+    } else {
+      await page.mouse.move(x,y);
+      await page.mouse.down();
+      await at("tapbacks").waitFor();
+      await page.mouse.up();
+    }
   }
+  await holdMessage(part.locator(".bubble"));
   await at("action-text").getByText("wave").waitFor();
   await page.keyboard.press("Escape");
   await line.dispatchEvent("pointerdown",{...gesture,clientX:170});
@@ -663,12 +707,14 @@ async function check(browser, mobile) {
   await at("message-actions").getByRole("button",{name:"Copy"}).waitFor();
   await at("tapbacks").getByRole("button", { name: "Add 👍" }).click();
   await at("message-sheet").waitFor({ state: "hidden" });
+  await part.locator(".reaction-badge.own:not(.pending) .like").waitFor();
   assert.deepEqual(actions.at(-1), { id: "composite", part: 12, action: "react", icon: "👍", enabled: true });
   await part.locator(".bubble").dispatchEvent("contextmenu");
   await at("tapbacks").getByRole("button", { name: "Choose emoji Tapback" }).click();
   await at("library-search").fill("👩🏽‍💻");
   await at("library-grid").getByRole("button", { name: "👩🏽‍💻", exact: true }).click();
   await at("message-sheet").waitFor({ state: "hidden" });
+  await part.locator(".reaction-badge.own:not(.pending)").getByText("👩🏽‍💻").waitFor();
   assert.deepEqual(actions.at(-1), { id: "composite", part: 12, action: "react", icon: "👩🏽‍💻", enabled: true });
   await part.locator(".bubble").dispatchEvent("contextmenu");
   await at("message-actions").getByRole("button", { name: "Reply", exact: true }).click();
@@ -735,6 +781,49 @@ async function check(browser, mobile) {
   assert.equal(chats[3].group_name, "Weekend band");
   await at("details").getByRole("button", {name:"Close details"}).click();
   assert.equal(await at("title").textContent(), "Weekend band");
+  photoPreview = Buffer.from(await page.evaluate(() => {
+    const canvas = document.createElement("canvas");
+    canvas.width = 800;
+    canvas.height = 500;
+    const ctx = canvas.getContext("2d");
+    const gradient = ctx.createLinearGradient(0,0,800,500);
+    gradient.addColorStop(0,"#5434b0");
+    gradient.addColorStop(1,"#fb9b70");
+    ctx.fillStyle = gradient;
+    ctx.fillRect(0,0,800,500);
+    return canvas.toDataURL("image/jpeg").split(",")[1];
+  }), "base64");
+  const file = {name:"IMG_1234.HEIC",mime:"image/heic",record:"photo"};
+  messages.unshift({id:"photo",time:Date.now(),sender:"Alex",files:[file],
+    parts:[{part:2,runs:[{file:file.record,name:file.name}]}]});
+  await page.evaluate(() => loadHistory(0,true));
+  const photo = row("photo").locator("img");
+  await photo.waitFor();
+  await holdMessage(photo);
+  assert(await at("media-viewer").isHidden());
+  await at("action-text").locator("img").waitFor();
+  await snapshot("tapback-photo");
+  await fits("message-sheet");
+  assert.equal(await at("action-text").textContent(),"");
+  assert(await at("message-sheet").evaluate(el => el.scrollHeight <= el.clientHeight));
+  for (const image of [photo, at("action-text").locator("img")])
+    assert(await image.evaluate(img => Math.abs(img.clientWidth / img.clientHeight - 1.6) < .02));
+  await page.keyboard.press("Escape");
+  messages[0].effect = ink;
+  await page.evaluate(() => loadHistory());
+  await row("photo").locator(".message-actions-key").evaluate(button => button.click());
+  assert.equal(await at("action-text").textContent(),"Invisible ink");
+  assert.equal(await at("action-text").locator("img").count(),0);
+  await page.keyboard.press("Escape");
+  holdReaction = new Promise(resolve => { confirmReaction = resolve; });
+  await row("dog").locator(".reaction-badge").click();
+  await at("tapbacks").getByRole("button",{name:"Remove ❤️"}).click();
+  await row("dog").locator(".pending.removing").waitFor();
+  confirmReaction(false);
+  await at("status").getByText(/could not deliver/).waitFor();
+  assert(await row("dog").locator(".reaction-badge.own .heart").isVisible());
+  assert.equal(await row("dog").locator(".pending").count(),0);
+  assert.deepEqual(actions.at(-1), {id:"dog",action:"react",icon:"❤️",enabled:false});
   assert.deepEqual(errors, []);
   await page.close();
 }

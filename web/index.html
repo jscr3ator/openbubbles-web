@@ -117,16 +117,18 @@
     <dialog id="voice-sheet" aria-labelledby="voice-title"><header class="sheet-head"><h2 id="voice-title">Audio Message</h2><button class="icon-button" data-close="voice-sheet" aria-label="Close audio message">×</button></header>
       <p id="voice-status" role="status"></p><audio id="voice-preview" controls hidden></audio><div class="actions"><button id="voice-record">Record</button><button id="voice-use" class="primary" disabled>Use recording</button></div></dialog>
     <dialog id="message-sheet" aria-label="Message actions" autofocus>
-      <div id="tapbacks" role="group" aria-label="Tapback"></div>
-      <div id="action-text" dir="auto"></div>
-      <div id="message-actions"></div>
-      <div id="edit-fields" hidden>
-        <label for="edit-body">Edit message</label>
-        <textarea id="edit-body" maxlength="8000"></textarea>
-        <button class="primary" id="edit-save">Save edit</button>
+      <div id="action-panel">
+        <div id="tapbacks" role="group" aria-label="Tapback"></div>
+        <div id="action-text" dir="auto"></div>
+        <div id="message-actions"></div>
+        <div id="edit-fields" hidden>
+          <label for="edit-body">Edit message</label>
+          <textarea id="edit-body" maxlength="8000"></textarea>
+          <button class="primary" id="edit-save">Save edit</button>
+        </div>
+        <p id="action-error" role="alert"></p>
+        <button class="dismiss-actions" data-close="message-sheet" aria-label="Close message actions">Close</button>
       </div>
-      <p id="action-error" role="alert"></p>
-      <button class="dismiss-actions" data-close="message-sheet" aria-label="Close message actions">Close</button>
     </dialog>
     <dialog id="thread-sheet" aria-labelledby="replies-title"><header class="sheet-head"><h2 id="replies-title">Replies</h2><button class="icon-button" data-close="thread-sheet" aria-label="Close replies">×</button></header><ol id="thread-rows"></ol><p id="thread-error" role="alert" hidden></p><div class="actions"><button id="thread-retry" hidden>Retry</button><button id="thread-more" hidden>More replies</button><button class="primary" id="thread-reply">Reply</button></div></dialog>
     <dialog id="media-viewer" aria-labelledby="media-title">

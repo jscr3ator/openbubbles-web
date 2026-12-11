@@ -98,6 +98,11 @@ async function loadPreview(item) {
   }
 }
 
+function isPhoto(file) {
+  return /^image\/(gif|jpeg|png|webp|avif|heic|heif)(?:$|;)/i.test(file.mime || "") ||
+    /\.(?:gif|jpe?g|png|webp|avif|hei[cf])$/i.test(file.name || "");
+}
+
 function attachmentElement(file, row, scope) {
   const key = JSON.stringify([scope, row.id, row.part, file.record]);
   let item = mediaItems.get(key);
@@ -110,8 +115,6 @@ function attachmentElement(file, row, scope) {
   button.onclick = () => downloadOriginal(file);
   item = {button, file};
   mediaItems.set(key, item);
-  const isPhoto = /^image\/(gif|jpeg|png|webp|avif|heic|heif)(?:$|;)/i.test(file.mime || "") ||
-    /\.(?:gif|jpe?g|png|webp|avif|hei[cf])$/i.test(title);
   const video=/^video\//i.test(file.mime || "") || (!/^audio\//i.test(file.mime || "") && /\.(mov|m4v|mp4|webm)$/i.test(title));
   const sound=file.kind==="voice" || /^audio\//i.test(file.mime || "") || /\.(m4a|mp3|ogg|wav|caf)$/i.test(title);
   if(video || sound) {
@@ -140,7 +143,7 @@ function attachmentElement(file, row, scope) {
     };
     return wrap;
   }
-  if (isPhoto) {
+  if (isPhoto(file)) {
     const manual = file.bytes > 50 * 1024 * 1024 ||
       (matchMedia("(prefers-reduced-motion: reduce)").matches && /gif/i.test((file.mime || "") + title));
     button.className = "media-preview";

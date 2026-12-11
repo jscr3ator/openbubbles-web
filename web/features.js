@@ -471,25 +471,33 @@ const messageIcons = {
   "Undo Send":"M9 3 3 9l6 6M3 9h12a6 6 0 0 1 0 12h-4",
 };
 const actionSheet = $("message-sheet");
+const actionPanel = $("action-panel");
+const pendingActions = new Map();
 actionSheet.onclick = e => {
-  if (e.target === actionSheet) actionSheet.close();
+  if (e.target === actionSheet || e.target === actionPanel) actionSheet.close();
+};
+function clearActionPreview() {
+  $("messages").querySelector(".action-source")?.classList.remove("action-source");
+  $("action-text").replaceChildren();
+  previewObserver.disconnect();
+}
+actionSheet.onclose = () => {
+  if (!actionSheet.open) clearActionPreview();
 };
 function placeActions(anchor, mine) {
   const r = anchor.getBoundingClientRect();
-  actionSheet.style.setProperty("--top", "0px");
+  getSelection()?.removeAllRanges();
   actionSheet.classList.toggle("outgoing", !!mine);
   actionSheet.showModal();
   anchor.parentElement.classList.add("action-source");
-  actionSheet.addEventListener("close", () => anchor.parentElement?.classList.remove("action-source"), {once:true});
   actionSheet.scrollTop = 0;
   const edge = mine ? innerWidth - r.right : r.left;
-  actionSheet.style.setProperty("--edge", Math.max(0, Math.min(edge - 14, innerWidth - actionSheet.offsetWidth)) + "px");
-  actionSheet.style.setProperty("--top", Math.max(0, Math.min(r.top - $("action-text").offsetTop, innerHeight - actionSheet.offsetHeight)) + "px");
+  actionSheet.style.setProperty("--edge", (edge - 14) + "px");
+  actionSheet.style.setProperty("--top", Math.max(0, r.top - $("action-text").offsetTop) + "px");
 }
 
 let actionRow,
   actionChat,
-  actionPending = false,
   threadRoot,threadPart,threadVersion=0,threadTarget,
   threadChat,
   threadPages = 1, threadSnapshot = "";
@@ -524,8 +532,11 @@ function decorateMessage(row, li, bubble, openingUnread) {
     reactions.classList.toggle("own", row.reactions.some(r => cleanHandles().includes(r.sender)));
     reactions.onclick = () => openMessageActions(row, bubble);
     li.querySelector(".bubble-line").append(reactions);
-    li.classList.add("reacted");
   }
+  if (actionSheet.open && actionRow?.id === row.id && actionRow.part === row.part)
+    bubble.parentElement.classList.add("action-source");
+  const pending = pendingActions.get(row.id);
+  if (pending?.badge && pending.part === row.part) bubble.parentElement.append(pending.badge);
   if (row.edited) li.append(element("span", "meta", "Edited"));
   if (row.replyCount > 0) {
     const button = element(
@@ -537,12 +548,44 @@ function decorateMessage(row, li, bubble, openingUnread) {
     li.append(button);
   }
 }
+const previewObserver = new MutationObserver(([change]) => {
+  previewObserver.disconnect();
+  const bubble = change.target.closest(".action-source .bubble");
+  if (actionSheet.open && bubble) previewAction(actionRow, bubble);
+});
+function previewAction(row, bubble) {
+  const preview = $("action-text");
+  if (effectFor(row.effect)?.name === "Invisible Ink") {
+    preview.textContent = "Invisible ink";
+    return;
+  }
+  if (!row.files?.some(isPhoto)) {
+    preview.textContent = row.text || row.files?.[0]?.name || "Attachment";
+    return;
+  }
+  const caption = row.runs ? row.runs.map(run => run.text || "").join("").trim()
+    : bubble.classList.contains("file-only") ? "" : row.text;
+  const img = bubble.querySelector(".media-preview.ready img");
+  if (!img) {
+    preview.textContent = caption || "Photo";
+    const loading = bubble.querySelector(".media-preview");
+    if (loading) previewObserver.observe(loading, {childList:true});
+    return;
+  }
+  const copy = img.cloneNode();
+  copy.alt = "Photo";
+  copy.draggable = false;
+  preview.replaceChildren(copy);
+  if (caption) preview.append(element("span", "", caption));
+}
 function openMessageActions(row, bubble) {
   finishSwipe();
-  if (actionPending || actionSheet.open) return;
+  if (actionSheet.open) return;
+  if (pendingActions.has(row.id)) return status("Waiting for iMessage to confirm this change…");
+  clearActionPreview();
   actionRow = row;
   actionChat = active;
-  $("action-text").textContent = effectFor(row.effect)?.name === "Invisible Ink" ? "Invisible ink" : row.text || row.files?.[0]?.name || "Attachment";
+  previewAction(row, bubble);
   $("action-error").textContent = "";
   $("edit-fields").hidden = true;
   const mine = row.reactions?.find(r => cleanHandles().includes(r.sender));
@@ -616,20 +659,37 @@ function reactWith(icon) {
   submitAction({ action: "react", icon, enabled: !on });
 }
 async function submitAction(data) {
-  if (actionPending || active !== actionChat) return;
-  actionPending = true;
-  const chat = actionChat;
+  const chat = actionChat, row = actionRow, current = session;
+  if (!actionSheet.open || active !== chat || pendingActions.has(row.id)) return;
+  const pending = {part:row.part};
+  pendingActions.set(row.id, pending);
+  if (data.action === "react") {
+    const badge = pending.badge = element("span", "reaction-badge own pending added");
+    badge.setAttribute("role", "status");
+    badge.title = (data.enabled ? "Sending " : "Removing ") + data.icon + "…";
+    badge.setAttribute("aria-label", badge.title);
+    badge.append(tapbackIcon(data.icon), pathIcon("M12 6v6l4 2M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0"));
+    badge.classList.toggle("removing", !data.enabled);
+    $("messages").querySelector(".action-source")?.append(badge);
+    actionSheet.close();
+  }
   try {
     await request("api/action?" + new URLSearchParams({ chat: chat.id }), {
       method: "POST",
-      body: JSON.stringify({ id: actionRow.id, part:actionRow.part, ...data }),
+      body: JSON.stringify({ id: row.id, part:row.part, ...data }),
     });
-    $("message-sheet").close();
-    if (active === chat) await loadHistory();
+    if (session !== current) return;
+    if (actionRow === row && actionSheet.open) actionSheet.close();
+    if (active?.id === chat.id) await loadHistory().catch(() => {
+      if (session === current) status("Change confirmed. Couldn’t refresh messages.");
+    });
   } catch (e) {
-    $("action-error").textContent = e.message;
+    if (session !== current) return;
+    if (actionRow === row && actionSheet.open) $("action-error").textContent = e.message;
+    else status(e.message);
   } finally {
-    actionPending = false;
+    pending.badge?.remove();
+    if (session === current) pendingActions.delete(row.id);
   }
 }
 $("edit-save").onclick = () => {
@@ -739,6 +799,7 @@ $("thread-reply").onclick = () => {
   $("draft").focus();
 };
 function resetFeatures() {
+  pendingActions.clear();
   for (const id of ["effect-picker", "message-sheet", "thread-sheet", "library-sheet", "voice-sheet"])
     $(id).close();
   editingPins = false;
