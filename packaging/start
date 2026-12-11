@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+set -euo pipefail
+umask 077
+root="$HOME/.local/share/openbubbles-web"
+cd "$root/current"
+export OBWEB_STATE="$root/data"
+echo "Keep this terminal open. Press Ctrl+C to stop."
+echo "Restart with: ~/.local/share/openbubbles-web/start"
+if [[ -t 0 && -t 1 ]] && read -r -p "Show your private server key in this terminal? [y/N] " reply && [[ "$reply" == [yY] ]]; then
+  exec .runtime/obweb --show-key
+fi
+exec .runtime/obweb

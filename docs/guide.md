@@ -6,6 +6,18 @@
 
 Your browser talks to a Dart server on a computer you control. The server uses the OpenBubbles native library to register with Apple, process messages, and keep a private SQLite inbox and media cache. Closing the browser is fine. Sleeping or shutting down the host takes the inbox offline.
 
+### Prebuilt installer
+
+The [one-command install](../README.md#quick-start) runs on x86-64 Linux with glibc 2.34 or newer, including Ubuntu 22.04 or newer in WSL 2. It uses Bash, curl, tar, gzip, coreutils, SQLite, zlib, and system CA certificates. On minimal Ubuntu systems, install missing packages with `sudo apt install curl ca-certificates libsqlite3-0 zlib1g`. FFmpeg and HEIC tools are optional for media features. Mac hosts still need a Linux environment such as Docker Desktop.
+
+The command downloads executable code from this project's latest GitHub release. To check it first, [download both release files](https://github.com/jscr3ator/openbubbles-web/releases/latest) into an empty folder. Run `sha256sum -c SHA256SUMS` there, then `bash OpenBubbles-Web.sh` as your regular user. The installer checks the embedded archive before extracting it. No system services are installed.
+
+- **Stop** with Ctrl+C. **Restart** with `~/.local/share/openbubbles-web/start`. If port 8741 is busy, use `OBWEB_PORT=8742 ~/.local/share/openbubbles-web/start`.
+- **Find the key** by choosing Y at startup or running `cat ~/.local/share/openbubbles-web/data/access-key; echo` in a private Linux terminal.
+- **Update** by stopping the server and rerunning the install command. App versions live under `~/.local/share/openbubbles-web/`. Your private registration and messages stay in its `data/` directory. Deleting that directory deletes your local inbox.
+- **Existing Docker or source install** uses separate storage. Keep using your existing host to access that inbox. Installing here starts a new inbox.
+- **Remote host** users can [forward the port privately](#remote-access). Keep the terminal running, including on WSL. Closing the terminal can stop the server.
+
 ### Docker Desktop
 
 The Windows and Mac launchers use Docker Compose to build and start the Linux x86-64 server. Docker provides the build tools, SQLite, FFmpeg, and HEIC decoder. Keep Docker Desktop running after you close the launcher. With Docker Desktop set to start at login, the server restarts automatically unless you stopped it manually.
@@ -28,7 +40,7 @@ Open [the local inbox](http://127.0.0.1:8741). If the port is busy, create a fil
 
 The Compose project binds to `127.0.0.1` and keeps the account in the named volume `openbubbles-web_inbox-data` at `/data`. To update, extract the latest ZIP and start it with the same Docker context and project name. **Deleting the volume or running `docker compose down -v` deletes the local registration and inbox.** Keep the volume private. Do not paste the key or private logs into bug reports.
 
-### Native Linux
+### Native Linux source build
 
 `./run.sh` runs in the foreground until you press Ctrl+C. To run in the background for the current login session, stop the foreground process and run these commands in the project directory on a systemd host.
 
@@ -55,7 +67,7 @@ Keep the SSH connection open and visit [the forwarded inbox](http://127.0.0.1:87
 
 ## Privacy and sessions
 
-Protect the state directory (`/data` in Docker or `.obweb/` on native Linux) like a signed-in messaging device. It contains the access key, native Apple registration, message history, and private sync material. Keep your hardware code, Apple password, verification codes, and device passcode private.
+Protect the state directory (`~/.local/share/openbubbles-web/data/` for the installer, `/data` in Docker, or `.obweb/` for source builds) like a signed-in messaging device. It contains the access key, native Apple registration, message history, and private sync material. Keep your hardware code, Apple password, verification codes, and device passcode private.
 
 - **Log out of this browser** in Settings. That revokes the session for all tabs at this hostname. Other devices remain signed in and the server continues receiving messages.
 - **Sign out every browser** by rotating the key. Stop the service, move `access-key` out of the state directory to a private location, then restart. The server generates a new key.
@@ -133,6 +145,17 @@ dart test/native_test.dart
 These checks cover the HTTP API, sessions, message construction and decoding, persistence, and duplicate handling. Native checks require the built release library and FFmpeg. Live delivery needs your own hardware activation and Apple Account.
 
 For desktop and mobile regression tests, install `playwright-core`, set `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH` to Chromium, and run `node test/browser_test.cjs`. For screenshots, see [Recreate the gallery](layouts/README.md#recreate-the-gallery).
+
+### Package a Linux release
+
+From a clean Git checkout, run `./build.sh` first. Then use Python 3 to bundle the compiled server, pinned native library, tracked browser assets and licenses.
+
+```sh
+python3 packaging/build.py OpenBubbles-Web.sh "${DART:-.runtime/dart-sdk/bin/dart}"
+sha256sum OpenBubbles-Web.sh > SHA256SUMS
+```
+
+Run `bash test/installer_test.sh OpenBubbles-Web.sh` before attaching both files to a GitHub release. The test uses a temporary home directory and an automatically selected port.
 
 ## Credits
 

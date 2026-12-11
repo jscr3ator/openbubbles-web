@@ -2,3 +2,5 @@
 .obweb/
 .dart_tool/
 .env
+/OpenBubbles-Web.sh
+/SHA256SUMS

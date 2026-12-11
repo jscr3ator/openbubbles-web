@@ -30,7 +30,9 @@
           <summary>Where’s my key?</summary>
           <p>On the host, reopen the Windows or Mac launcher and choose <strong>Y</strong>. With Docker, run this in the extracted folder.</p>
           <code>docker compose exec -T inbox cat /data/access-key</code>
-          <p>On native Linux, open <strong>.obweb/access-key</strong> in the project folder. Keep this key private.</p>
+          <p>With the Linux or WSL installer, choose <strong>Y</strong> at startup or run this in Linux.</p>
+          <code>cat ~/.local/share/openbubbles-web/data/access-key</code>
+          <p>For a source build, open <strong>.obweb/access-key</strong> in the project folder. Keep this key private.</p>
         </details>
       </form>
       <form id="setup-form" hidden>

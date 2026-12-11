@@ -46,7 +46,29 @@ This unofficial client uses the [OpenBubbles native library](https://github.com/
 
 **First time?** Have your Apple Account and a [Mac Hardware Info code or OABS export](https://github.com/OpenBubbles/Mac-Hardware-Info) ready. Activation needs that code even on Windows and Linux.
 
-### Windows and macOS
+### Linux or Windows with WSL 2
+
+On an **x86-64** computer, paste this into a Linux terminal or Ubuntu on Windows. It downloads and starts the prebuilt server. No Docker, Git, Dart, or administrator privileges needed for the installer.
+
+```sh
+file=$(mktemp) && curl -fL https://github.com/jscr3ator/openbubbles-web/releases/latest/download/OpenBubbles-Web.sh -o "$file" && bash "$file"
+```
+
+Press **Y** to show your private key, then open [your inbox](http://127.0.0.1:8741) and [sign in](#sign-in). Keep the terminal open. To restart, run `~/.local/share/openbubbles-web/start`.
+
+<details>
+<summary><strong>Windows setup, Linux requirements, and updates</strong></summary>
+
+On Windows x64 without WSL, open PowerShell as administrator, run `wsl --install -d Ubuntu`, restart if prompted, then open Ubuntu and create your Linux user. Run the command above **inside Ubuntu**. WSL 2 and Windows localhost forwarding must be enabled.
+
+Use Ubuntu 22.04 or newer, or [check Linux requirements and update steps](docs/guide.md#prebuilt-installer). Tested on Linux x86-64. Windows with WSL 2 still needs testing.
+
+[Download manually or check SHA256SUMS](https://github.com/jscr3ator/openbubbles-web/releases/latest)
+
+</details>
+
+<details>
+<summary><strong>Mac and Windows with Docker Desktop</strong></summary>
 
 1. Install [Docker Desktop](https://www.docker.com/products/docker-desktop/) and wait for it to start. On Windows, use Linux containers.
 2. [Download the ZIP](https://github.com/jscr3ator/openbubbles-web/archive/refs/heads/main.zip) and extract the whole folder.
@@ -54,9 +76,6 @@ This unofficial client uses the [OpenBubbles native library](https://github.com/
 4. When the browser opens, return to the launcher and press **Y** to see your private key. [Finish signing in](#sign-in).
 
 Keep Docker running. Windows and Mac launchers still need testing on real devices.
-
-<details>
-<summary><strong>Docker requirements and troubleshooting</strong></summary>
 
 Docker runs the Linux x86-64 library internally. The container has been tested on Linux x86-64. Apple silicon Macs need amd64 emulation.
 
@@ -79,9 +98,9 @@ Open [the local inbox](http://127.0.0.1:8741) or use [SSH forwarding](docs/guide
 </details>
 
 <details>
-<summary><strong>Linux x86-64 without Docker</strong></summary>
+<summary><strong>Build from source on Linux x86-64</strong></summary>
 
-Install Git, curl, tar, unzip, and `libsqlite3.so` (`libsqlite3-dev` on Debian or Ubuntu). Then run these commands.
+Install Git, curl, tar, unzip, and `libsqlite3.so.0` (`libsqlite3-0` on Debian or Ubuntu). Then run these commands.
 
 ```sh
 git clone https://github.com/jscr3ator/openbubbles-web.git

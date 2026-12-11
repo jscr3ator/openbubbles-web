@@ -1,14 +1,19 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:ffi' show DynamicLibrary;
 import 'dart:io';
 import 'dart:math';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
+import 'package:sqlite3/open.dart' as sqlite;
 import '../.runtime/lib/rust/frb_generated.dart';
 import '../host/server.dart';
 import 'account.dart';
 import 'history.dart';
 
 Future<void> main(List<String> args) async {
+  // Linux runtime packages ship the versioned SONAME without development links.
+  sqlite.open.overrideFor(sqlite.OperatingSystem.linux,
+      () => DynamicLibrary.open('libsqlite3.so.0'));
   final state =
       Directory(Platform.environment['OBWEB_STATE'] ?? '.obweb').absolute;
   await state.create(recursive: true);
@@ -97,6 +102,11 @@ Future<void> main(List<String> args) async {
   stdout
       .writeln('OpenBubbles Web listening on http://127.0.0.1:${server.port}');
   stdout.writeln('Private access key file: ${keyFile.path}');
+  if (args.contains('--show-key') && stdout.hasTerminal) {
+    stdout.writeln(
+        'Keep this key private. Anyone with it can access your messages.');
+    stdout.writeln(keyFile.readAsStringSync().trim());
+  }
   // Hold the file lock throughout this registration's lifetime.
   await ProcessSignal.sigterm.watch().first;
   await server.close(force: true);
