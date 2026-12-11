@@ -161,12 +161,15 @@ Future<HttpServer> serveInbox({
   Future<void> Function(String chat, Map data)? signal,
   void Function(bool)? setReadReceipts,
   int port = 8741,
+  bool container = false,
 }) async {
   if (!RegExp(r'^[A-Za-z0-9_-]{32,128}$').hasMatch(key)) {
     throw ArgumentError('Use a random 32–128 character base64url key.');
   }
   final sessions = BrowserSessions(database, key);
-  final server = await HttpServer.bind(InternetAddress.loopbackIPv4, port);
+  // Compose forwards the host's loopback port to the container interface.
+  final server = await HttpServer.bind(
+      container ? InternetAddress.anyIPv4 : InternetAddress.loopbackIPv4, port);
   server.idleTimeout = const Duration(seconds: 15);
   final gifs = GifSearch();
   server.listen((request) async {

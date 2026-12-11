@@ -85,6 +85,14 @@ label { font-size:.75rem; font-weight:500; color:var(--muted); margin:6px 2px 0 
 .card .link { justify-self:center; font-size:.875rem; min-height:36px }
 #continue:disabled { opacity:.7; cursor:progress }
 #pair-error:not(:empty) { margin-top:14px; color:var(--danger); font-size:.875rem; line-height:1.4 }
+#key-help, #connect-device { margin-top:10px; font-size:.875rem }
+#key-help summary, #connect-device summary { cursor:pointer; color:var(--tint); padding:10px 0 }
+#key-help summary { text-align:center }
+#connect-device { padding:4px 14px }
+#connect-device[open] { padding-bottom:14px }
+#connect-device a { color:var(--tint) }
+#connect-device p, #key-help p { margin-top:6px; font-size:.8125rem; color:var(--muted); line-height:1.45 }
+#connect-device code, #key-help code { display:block; margin:10px 0; padding:10px; border-radius:8px; background:var(--field); line-height:1.45; font-size:.8125rem; overflow-wrap:anywhere; user-select:all }
 @media (min-width:651px) {
   .card { padding:36px 32px 28px; border-radius:18px; background:var(--group); box-shadow:var(--sheet-shadow) }
 }

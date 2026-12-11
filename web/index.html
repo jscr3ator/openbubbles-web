@@ -26,6 +26,12 @@
         <label for="key">Server access key</label>
         <input id="key" type="password" autocomplete="off" required spellcheck="false">
         <button class="primary">Continue</button>
+        <details id="key-help">
+          <summary>Where’s my key?</summary>
+          <p>On the host, reopen the Windows or Mac launcher and choose <strong>Y</strong>. With Docker, run this in the extracted folder.</p>
+          <code>docker compose exec -T inbox cat /data/access-key</code>
+          <p>On native Linux, open <strong>.obweb/access-key</strong> in the project folder. Keep this key private.</p>
+        </details>
       </form>
       <form id="setup-form" hidden>
         <div id="setup-fields"></div>
@@ -140,6 +146,19 @@
       <header class="sheet-head"><h2 id="settings-title">Settings</h2><button class="icon-button" data-close="settings" aria-label="Close settings"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="m6 6 12 12M18 6 6 18"/></svg></button></header>
       <section><h3>Messaging account</h3><div class="group"><div class="setting-row"><div class="tile green"><svg aria-hidden="true" viewBox="0 0 24 24" fill="currentColor"><path d="M12 3.5c-5 0-9 3.4-9 7.6 0 2.3 1.2 4.3 3 5.7-.2 1.4-.9 2.7-1.9 3.6 2 0 3.9-.7 5.2-1.8.9.2 1.8.3 2.7.3 5 0 9-3.4 9-7.7S17 3.5 12 3.5z"/></svg></div><div class="grow"><strong>iMessage</strong><p id="account-handles"></p></div><span class="connected"><span class="online-dot" aria-hidden="true"></span>Connected</span></div></div></section>
       <section><h3>Messages</h3><label class="setting-row" for="read-receipts"><span class="grow">Send read receipts</span><input type="checkbox" id="read-receipts"></label></section>
+      <details class="group" id="connect-device">
+        <summary>Connect another device</summary>
+        <div id="local-setup">
+          <p>Install <a href="https://tailscale.com/download" target="_blank" rel="noopener noreferrer">Tailscale</a> on both devices. Sign in to the same private network.</p>
+          <p>Run this in Terminal or PowerShell on the host. If you already use Tailscale Serve, check your existing routes first.</p>
+        </div>
+        <p id="remote-setup" hidden>Connect the other device to the same private network and open this address.</p>
+        <code id="device-value"></code>
+        <button type="button" class="small-action" id="copy-device">Copy Command</button>
+        <p id="device-status" role="status"></p>
+        <p id="tailscale-url">Open the HTTPS address Tailscale prints on the other device. If the address won’t load, enable Tailscale DNS.</p>
+        <p>Enter your server key once in the new browser. Keep the host awake and online.</p>
+      </details>
       <section><h3>Messages in iCloud</h3><div class="group"><div class="setting-row"><div class="tile"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M7 18H6a4.5 4.5 0 0 1-.4-9A6.5 6.5 0 0 1 18 8a5 5 0 0 1 0 10h-1M12 12v9m-3-3 3 3 3-3"/></svg></div><div class="grow"><strong>Sync history</strong><p id="sync-status" role="status"></p><p id="sync-library" hidden></p><button id="sync-recheck" class="link" hidden>Recheck all history</button></div><button id="sync-now" class="small-action">Sync Now</button></div>
       <button class="setting-row" id="unmatched-open" hidden><span>Unmatched Messages</span><span id="unmatched-count"></span></button>
       <form id="trust" hidden><p class="note" id="trust-help">Choose a trusted device and enter its passcode to approve this inbox for Messages in iCloud.</p><label for="device">Trusted device</label><select id="device"></select><label for="passcode">Device passcode or password</label><input id="passcode" type="password" autocomplete="off" required aria-describedby="trust-help"><button class="primary">Approve and sync</button></form></div></section>

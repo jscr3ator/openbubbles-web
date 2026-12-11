@@ -1,0 +1,12 @@
+name: openbubbles-web
+services:
+  inbox:
+    platform: linux/amd64
+    build: .
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${OBWEB_PORT:-8741}:8741"
+    volumes:
+      - inbox-data:/data
+volumes:
+  inbox-data:

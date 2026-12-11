@@ -4,7 +4,31 @@
 
 ## Running the host
 
-Your browser talks to a Dart web server on a Linux x86-64 computer you control. The server registers with Apple through the OpenBubbles native library, processes messages, and keeps a private SQLite inbox and media cache. You can close the browser. Sleeping or shutting down the host takes the inbox offline.
+Your browser talks to a Dart server on a computer you control. The server uses the OpenBubbles native library to register with Apple, process messages, and keep a private SQLite inbox and media cache. Closing the browser is fine. Sleeping or shutting down the host takes the inbox offline.
+
+### Docker Desktop
+
+The Windows and Mac launchers use Docker Compose to build and start the Linux x86-64 server. Docker provides the build tools, SQLite, FFmpeg, and HEIC decoder. Keep Docker Desktop running after you close the launcher. With Docker Desktop set to start at login, the server restarts automatically unless you stopped it manually.
+
+- **Windows** — Use Docker Desktop with Linux containers. Enable WSL 2 if Docker’s installer requests it. Extract the full ZIP before running `Start-Windows.cmd`.
+- **Mac** — Use Docker Desktop for your processor. On Apple silicon, the Compose file requests `linux/amd64` emulation. If the build fails with an architecture error, check Docker Desktop’s amd64 emulation settings. If Finder won’t launch the file, open Terminal in the extracted folder, review the script, then run `bash Start-Mac.command`.
+- **Existing server** — If another computer already hosts your inbox, [connect to it](../README.md#connect-another-device). A new Docker volume starts with a separate, empty inbox.
+
+These commands work in the extracted folder on Windows, macOS and Linux with Docker Compose v2 or later.
+
+| Task | Command |
+| --- | --- |
+| Build and start | `docker compose up --build --detach --wait` |
+| Show the private access key | `docker compose exec -T inbox cat /data/access-key` |
+| Check status | `docker compose ps` |
+| Stop | `docker compose stop` |
+| Resume | `docker compose start` |
+
+Open [the local inbox](http://127.0.0.1:8741). If the port is busy, create a file named `.env` alongside `compose.yaml` containing `OBWEB_PORT=8742`, then rerun the launcher. Use that port for any remote forwarding too. If you lose the key, reopen the launcher and choose **Y**, or use the command above.
+
+The Compose project binds to `127.0.0.1` and keeps the account in the named volume `openbubbles-web_inbox-data` at `/data`. To update, extract the latest ZIP and start it with the same Docker context and project name. **Deleting the volume or running `docker compose down -v` deletes the local registration and inbox.** Keep the volume private. Do not paste the key or private logs into bug reports.
+
+### Native Linux
 
 `./run.sh` runs in the foreground until you press Ctrl+C. To run in the background for the current login session, stop the foreground process and run these commands in the project directory on a systemd host.
 
@@ -15,7 +39,13 @@ systemctl --user status obweb
 
 Stop it with `systemctl --user stop obweb`. After a reboot, run the `systemd-run` command again. Set `OBWEB_STATE` to change the private state directory or `OBWEB_PORT` to change the listener port.
 
-The server listens on loopback. On another device, `127.0.0.1` points back to that device. Use [private Tailscale HTTPS](../README.md#connect-another-device) or run the following command on the other device, replacing `user@your-server` with your SSH destination.
+### Remote access
+
+The host exposes the inbox on loopback. On another device, `127.0.0.1` points back to that device. Use [private Tailscale HTTPS](../README.md#connect-another-device) for everyday access. In a remote browser, **Settings → Connect another device → Copy Address** copies the site address alone. Get the key separately from the host.
+
+If you already use Tailscale Serve on the host, run `tailscale serve status` before changing routes. On macOS, if Terminal can’t find `tailscale`, install the CLI from Tailscale’s settings or use `/Applications/Tailscale.app/Contents/MacOS/Tailscale` in place of `tailscale`. Follow any HTTPS approval link Tailscale prints.
+
+For a server you reach over SSH, run the following command on your laptop, replacing `user@your-server` with your SSH destination.
 
 ```sh
 ssh -N -L 8741:127.0.0.1:8741 user@your-server
@@ -25,7 +55,7 @@ Keep the SSH connection open and visit [the forwarded inbox](http://127.0.0.1:87
 
 ## Privacy and sessions
 
-Protect `.obweb/` like a signed-in messaging device. It contains the access key, native Apple registration, message history, and private sync material. Keep your hardware code, Apple password, verification codes, and device passcode private.
+Protect the state directory (`/data` in Docker or `.obweb/` on native Linux) like a signed-in messaging device. It contains the access key, native Apple registration, message history, and private sync material. Keep your hardware code, Apple password, verification codes, and device passcode private.
 
 - **Log out of this browser** in Settings. That revokes the session for all tabs at this hostname. Other devices remain signed in and the server continues receiving messages.
 - **Sign out every browser** by rotating the key. Stop the service, move `access-key` out of the state directory to a private location, then restart. The server generates a new key.

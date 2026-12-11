@@ -16,7 +16,7 @@
   <img src="docs/layouts/conversation-desktop-light.webp" width="100%" alt="OpenBubbles Web on desktop with pinned chats and a conversation about a trip to Big Sur">
 </picture>
 
-Run OpenBubbles on one **Linux x86-64** computer. Open the same inbox on your Chromebook, phone, or laptop. The host stays connected to Apple while your browser is closed. It needs to stay awake and online.
+**Run one server. Open your inbox from any of your devices.** Choose a Windows PC, Mac, or Linux computer that can stay awake and online. Your phone, Chromebook, and other computers only need a browser and a connection to that server.
 
 This unofficial client uses the [OpenBubbles native library](https://github.com/OpenBubbles/openbubbles-app). Each server handles one Apple Account. You don’t need to keep a separate OpenBubbles app or Mac relay running.
 
@@ -37,7 +37,34 @@ This unofficial client uses the [OpenBubbles native library](https://github.com/
 
 ## Quick start
 
-You’ll need a Linux x86-64 host with Git, curl, tar, unzip, and the SQLite shared library. Have your Apple Account and a [Mac Hardware Info code or OABS export](https://github.com/OpenBubbles/Mac-Hardware-Info) ready for activation.
+**Already have a server?** [Connect another device](#connect-another-device). Skip installation.
+
+**First time?** Have your Apple Account and a [Mac Hardware Info code or OABS export](https://github.com/OpenBubbles/Mac-Hardware-Info) ready. Activation needs that code even on Windows and Linux.
+
+### Windows and macOS
+
+1. Install [Docker Desktop](https://www.docker.com/products/docker-desktop/) and wait for it to start. On Windows, use Linux containers.
+2. [Download the ZIP](https://github.com/jscr3ator/openbubbles-web/archive/refs/heads/main.zip) and extract the whole folder.
+3. Double-click **Start-Windows.cmd** on Windows or **Start-Mac.command** on Mac. The first build needs internet and can take several minutes.
+4. When the browser opens, return to the launcher and press **Y** to see your private key. [Finish signing in](#sign-in).
+
+Leave Docker running. Docker runs the Linux x86-64 library internally. The container has been tested on Linux x86-64. Windows, macOS, and Apple silicon emulation still need testing on those devices. [Docker setup and troubleshooting](docs/guide.md#docker-desktop)
+
+### Linux x86-64
+
+Install Docker Engine and the Compose plugin. [Download the ZIP](https://github.com/jscr3ator/openbubbles-web/archive/refs/heads/main.zip), extract it, and run these commands in the extracted folder.
+
+```sh
+docker compose up --build --detach --wait
+docker compose exec -T inbox cat /data/access-key
+```
+
+Open [the local inbox](http://127.0.0.1:8741) or use [SSH forwarding](docs/guide.md#remote-access) for a remote server. Keep the printed key private.
+
+<details>
+<summary>Run directly on Linux without Docker</summary>
+
+Install Git, curl, tar, unzip, and `libsqlite3.so` (`libsqlite3-dev` on Debian or Ubuntu). Then run these commands.
 
 ```sh
 git clone https://github.com/jscr3ator/openbubbles-web.git
@@ -46,22 +73,33 @@ cd openbubbles-web
 ./run.sh
 ```
 
-1. Open [127.0.0.1:8741](http://127.0.0.1:8741) on the host. Enter the server key from `.obweb/access-key`.
+Open [127.0.0.1:8741](http://127.0.0.1:8741) on the host. Your key is in `.obweb/access-key`.
+
+</details>
+
+### Sign in
+
+1. Enter your server key in the browser.
 2. Enter your hardware code or base64 OABS export. Sign in and complete Apple’s verification.
 3. To import existing messages and contacts, open **Settings → Messages in iCloud → Sync Now**.
 
 > [!IMPORTANT]
-> Your host can read your messages. Keep `.obweb/` and the access key private. Anyone with the key or access to a signed-in browser can use your account. **Settings → Log Out** signs out that browser’s tabs while the server keeps receiving messages.
+> Your host can read your messages. Protect the access key and the Docker data volume or local `.obweb/` folder. Anyone with the key or access to a signed-in browser can use your account. **Settings → Log Out** signs out that browser’s tabs while the server keeps receiving messages.
 
 ## Connect another device
 
-For a Chromebook or phone, connect both devices to the same private Tailscale network. Run this on the host.
+On the host, open **Settings → Connect another device** for instructions using your current port.
 
-```sh
-tailscale serve --bg http://127.0.0.1:8741
-```
+1. Install [Tailscale](https://tailscale.com/download) on the host and the other device. Sign in to the same private network.
+2. On the host, paste the command from Settings into Terminal or PowerShell. With the default port it looks like this.
 
-Open the **HTTPS address Tailscale prints** on the other device. If Chrome can’t find the host, check that Tailscale DNS is enabled. Enter the key once per browser profile and hostname. Sessions survive reloads and restarts.
+   ```sh
+   tailscale serve --bg http://127.0.0.1:8741
+   ```
+
+3. Open the **HTTPS address Tailscale prints** on the other device and enter the server key. Bookmark that address. Sessions survive reloads and restarts.
+
+If Chrome can’t find the host, enable Tailscale DNS. Keep port 8741 private. You don’t need router port forwarding.
 
 [SSH forwarding and background service setup](docs/guide.md#running-the-host) · [How sessions work](docs/guide.md#privacy-and-sessions)
 

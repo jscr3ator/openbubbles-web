@@ -1496,6 +1496,22 @@ async function readSettings(){
   showSync(state.sync);
   if(state.receiveIssue)$("mode").textContent=state.receiveIssue;
 }
+const localHost = ["127.0.0.1", "localhost", "[::1]"].includes(location.hostname);
+$("local-setup").hidden = $("tailscale-url").hidden = !localHost;
+$("remote-setup").hidden = localHost;
+$("device-value").textContent = localHost
+  ? "tailscale serve --bg http://127.0.0.1:" + (location.port || (location.protocol === "https:" ? "443" : "80"))
+  : location.origin;
+if (!localHost) $("copy-device").textContent = "Copy Address";
+$("copy-device").onclick = async () => {
+  try {
+    await navigator.clipboard.writeText($("device-value").textContent);
+    $("device-status").textContent = "Copied";
+  } catch {
+    $("device-status").textContent = "Select and copy the text above.";
+  }
+};
+$("connect-device").ontoggle = () => { $("device-status").textContent = ""; };
 $("settings-button").onclick=()=>{
   $("settings").showModal();
   readSettings().catch(e=>status(e.message));

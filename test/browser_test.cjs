@@ -285,9 +285,17 @@ async function check(browser, mobile) {
   });
   await page.goto("https://obweb.test");
   const at = (id) => page.locator("#" + id);
+  await at("key-help").locator("summary").click();
+  assert.match(await at("key-help").innerText(), /docker compose exec -T inbox cat \/data\/access-key/);
+  await at("key-help").locator("summary").click();
   await at("key").fill("fixture");
   await at("pair-form").getByRole("button").click();
   await at("settings-button").click();
+  await at("connect-device").locator("summary").click();
+  assert.equal(await at("device-value").innerText(), "https://obweb.test");
+  assert(await at("local-setup").isHidden());
+  assert(await at("connect-device").evaluate(el => el.scrollWidth <= el.clientWidth));
+  await at("connect-device").locator("summary").click();
   await at("sync-library").getByText(/124 messages/).waitFor();
   await at("unmatched-open").click();
   await at("unmatched-rows").getByText("Found this").waitFor();

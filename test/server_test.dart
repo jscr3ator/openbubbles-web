@@ -119,6 +119,7 @@ Future<void> main() async {
   }
 
   try {
+    check(server.address.isLoopback, 'Local servers bind only to loopback');
     check((await browser('POST')).$1 == 401, 'No anonymous login');
     final login = await browser('POST', auth: key);
     final cookie = login.$2!;

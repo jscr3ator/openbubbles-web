@@ -8,7 +8,7 @@ import '../host/server.dart';
 import 'account.dart';
 import 'history.dart';
 
-Future<void> main() async {
+Future<void> main(List<String> args) async {
   final state =
       Directory(Platform.environment['OBWEB_STATE'] ?? '.obweb').absolute;
   await state.create(recursive: true);
@@ -53,6 +53,7 @@ Future<void> main() async {
     }
   });
   final server = await serveInbox(
+    container: args.contains('--container'),
     port: int.parse(Platform.environment['OBWEB_PORT'] ?? '8741'),
     key: keyFile.readAsStringSync().trim(),
     database: history.db,

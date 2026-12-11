@@ -1,0 +1,10 @@
+**
+!build.sh
+!pubspec.yaml
+!pubspec.lock
+!host/
+!host/*.dart
+!server/
+!server/*.dart
+!web/
+!web/**
