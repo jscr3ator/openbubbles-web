@@ -38,12 +38,12 @@
   <main id="inbox" hidden>
     <aside>
       <div class="list-head"><h1>Messages</h1><button id="new-chat" aria-label="New message" title="New message"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5H6a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2v-6M10 14l1-4L18.5 2.5l3 3L14 13zM17 4l3 3"/></svg></button></div>
-      <div class="search-box"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="10" cy="10" r="6.7"/><path d="m15 15 5 5"/></svg><input id="search" type="search" placeholder="Search" aria-label="Filter conversations on this page"></div>
+      <div class="search-box"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="10" cy="10" r="6.7"/><path d="m15 15 5 5"/></svg><input id="search" type="search" placeholder="Search" maxlength="256" aria-label="Search conversations and messages" aria-controls="chats"></div>
       <div id="pin-toolbar"><button id="manage-pins" aria-pressed="false">Edit Pins</button></div>
       <nav id="chats" aria-label="Conversations"></nav>
       <button id="recent-chats" class="link" hidden>Recent conversations</button>
       <button id="more-chats" class="link" hidden>More conversations</button>
-      <footer><button id="settings-button"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="m9.6 3 .5-1h3.8l.5 2 1.7.9 2-.5 2 3.3-1.5 1.6.1 2 1.4 1.6-1.9 3.4-2-.5-1.8 1-.5 2h-3.8l-.5-2-1.8-1-2 .5-2-3.3 1.5-1.6v-2L3.9 8.8l1.9-3.3 2 .5 1.7-.9z" transform="translate(0 1)"/><circle cx="12" cy="12" r="3.1"/></svg>Settings</button><span id="mode" role="status"></span></footer>
+      <footer><button id="settings-button" title="Settings" aria-label="Settings"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="m9.6 3 .5-1h3.8l.5 2 1.7.9 2-.5 2 3.3-1.5 1.6.1 2 1.4 1.6-1.9 3.4-2-.5-1.8 1-.5 2h-3.8l-.5-2-1.8-1-2 .5-2-3.3 1.5-1.6v-2L3.9 8.8l1.9-3.3 2 .5 1.7-.9z" transform="translate(0 1)"/><circle cx="12" cy="12" r="3.1"/></svg>Settings</button><span id="mode" role="status"></span></footer>
     </aside>
     <section id="thread" aria-label="Conversation">
       <header class="thread-head">
@@ -54,19 +54,25 @@
       </header>
       <div id="thread-empty"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M20.5 11c0 4.2-4 7.5-8.7 7.5-1.1 0-2.1-.1-3.1-.4l-4.6 1.6 1.5-4C4.3 14.4 3.5 12.8 3.5 11c0-4.2 3.8-7.5 8.5-7.5s8.5 3.3 8.5 7.5z"/></svg><h2>Select a conversation</h2><button class="link" id="empty-compose">New message</button></div>
       <div id="history" hidden>
-        <button id="latest" class="link" hidden>Latest messages</button>
+
         <button id="more-messages" class="link" hidden>Earlier messages</button>
         <ol id="messages" aria-label="Message history"></ol>
+      </div>
+      <div class="jump-anchor">
+        <button id="latest" type="button" aria-label="Latest messages" title="Latest messages" hidden>
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 9 7 7 7-7"/></svg>
+        </button>
       </div>
       <p id="typing-status" role="status" hidden></p>
       <div id="reply-bar" hidden><div><strong>Replying to</strong><p id="reply-preview"></p></div><button id="clear-reply" class="icon-button" aria-label="Cancel reply"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="m6 6 12 12M18 6 6 18"/></svg></button></div>
       <div id="chosen-effect" hidden><button id="change-effect"></button><button id="remove-effect" aria-label="Remove effect">×</button></div>
+      <div id="format-bar" hidden><button id="format-preview" aria-label="Edit text formatting"></button><button id="format-clear" aria-label="Clear text formatting">×</button></div>
       <form id="composer" hidden>
         <div class="attach-wrap">
-          <button type="button" id="attach" aria-label="Message apps and attachments" title="Message apps and attachments" aria-haspopup="menu" aria-expanded="false" aria-controls="attach-menu"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"/></svg></button>
+          <button type="button" id="attach" aria-label="Message apps and attachments" title="Message apps and attachments" aria-haspopup="menu" aria-expanded="false" aria-controls="attach-menu"><svg class="apps-desktop" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="m7 19 8-14m-4 1 8 13M4.5 15.5h11"/></svg><svg class="apps-mobile" aria-hidden="true" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"/></svg></button>
           <div id="attach-menu" class="menu" role="menu" aria-label="Attach" hidden>
             <button type="button" role="menuitem" tabindex="-1" data-action="photos"><span class="menu-icon photos" aria-hidden="true"><svg aria-hidden="true" viewBox="0 0 24 24"><ellipse cx="12" cy="7.2" rx="3.3" ry="5.2" opacity=".84" fill="#f8bf36" transform="rotate(0 12 12)"/><ellipse cx="12" cy="7.2" rx="3.3" ry="5.2" opacity=".84" fill="#ff8b31" transform="rotate(45 12 12)"/><ellipse cx="12" cy="7.2" rx="3.3" ry="5.2" opacity=".84" fill="#ea5451" transform="rotate(90 12 12)"/><ellipse cx="12" cy="7.2" rx="3.3" ry="5.2" opacity=".84" fill="#c4599a" transform="rotate(135 12 12)"/><ellipse cx="12" cy="7.2" rx="3.3" ry="5.2" opacity=".84" fill="#9469b1" transform="rotate(180 12 12)"/><ellipse cx="12" cy="7.2" rx="3.3" ry="5.2" opacity=".84" fill="#55a7da" transform="rotate(225 12 12)"/><ellipse cx="12" cy="7.2" rx="3.3" ry="5.2" opacity=".84" fill="#64b895" transform="rotate(270 12 12)"/><ellipse cx="12" cy="7.2" rx="3.3" ry="5.2" opacity=".84" fill="#94c148" transform="rotate(315 12 12)"/></svg></span>Photos</button>
-            <button type="button" role="menuitem" tabindex="-1" data-action="sticker"><span class="menu-icon sticker" aria-hidden="true"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M19 14.5c-.8 3-4 6.2-7.5 6.5C6.4 21 3 16.5 3 12a9 9 0 0 1 18 0c0 .8-.1 1.7-.6 2.5H17c-1.4 0-2 .7-2 2V19"/><path d="M7.5 9.2h.2m5.8 0h.2M7 13c1.2 1.9 3.8 2.4 5.5 1.3"/></svg></span>Stickers</button>
+            <button type="button" role="menuitem" tabindex="-1" data-action="sticker"><span class="menu-icon sticker" aria-hidden="true"><img src="portraits/fox.png" alt=""><img src="portraits/cat-face.png" alt=""></span>Stickers</button>
             <button type="button" role="menuitem" tabindex="-1" data-action="gif"><span class="menu-icon gif" aria-hidden="true"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="10" cy="10" r="6"/><path d="m14.5 14.5 5.2 5.2"/></svg></span>#images</button>
             <button type="button" role="menuitem" tabindex="-1" data-action="effect"><span class="menu-icon effect" aria-hidden="true"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m6 18 7-7 2 2-7 7zM16.5 3l.6 2.6L20 6l-2.9.6-.6 2.4-.7-2.4-2.7-.6 2.7-.4zM6.5 5.5l.4 1.5 1.6.5-1.6.5-.4 1.5L6 8l-1.7-.5L6 7zm12 7 1 2.3 2.2.7-2.2.8-1 2.3-.6-2.3-2.2-.8 2.2-.7z"/></svg></span>Message Effects</button>
             <button type="button" role="menuitem" tabindex="-1" data-action="voice"><span class="menu-icon voice" aria-hidden="true"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10v4m3-7v10m3-13v16m3-14v12m3-16v20m3-15v10m3-7v4"/></svg></span>Audio Message</button>
@@ -80,21 +86,25 @@
         </div><button type="button" id="emojis" aria-label="Choose emoji" title="Choose emoji"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9.5"/><path d="M7.5 14.3c1.5 3.5 7.5 3.5 9 0"/><path d="M8.4 9h.2m6.8 0h.2" stroke-width="2.3"/></svg></button>
       </form>
     </section>
+    <dialog id="pin-menu" aria-label="Conversation pin actions">
+      <button id="pin-menu-action">Pin conversation</button><button id="pin-menu-edit">Edit Pins…</button>
+    </dialog>
     <dialog id="effect-picker" aria-labelledby="effect-title">
       <header class="sheet-head"><h2 id="effect-title">Message Effects</h2><button data-close="effect-picker" class="icon-button" aria-label="Close effects">×</button></header>
-      <div class="segment" role="group" aria-label="Effect type"><button id="bubble-tab" type="button">Bubble</button><button id="screen-tab" type="button">Screen</button></div>
+      <div class="segment" role="group" aria-label="Effect type"><button id="bubble-tab" type="button">Bubble</button><button id="screen-tab" type="button">Screen</button><button id="text-tab" type="button">Text</button></div>
       <div id="effect-stage"><div class="bubble" id="effect-sample"></div></div><div id="effect-options"></div>
-      <div class="actions"><button id="effect-none">No effect</button><button id="effect-apply" class="primary">Use effect</button></div>
+      <div class="actions"><button id="effect-none">No effect</button><button id="effect-apply">Apply to draft</button><button id="effect-send" class="primary">Send</button></div>
     </dialog>
     <dialog id="call-sheet" aria-labelledby="call-title"><header class="sheet-head"><h2 id="call-title">FaceTime</h2><button class="icon-button" data-close="call-sheet" aria-label="Close FaceTime">×</button></header><p id="call-label"></p><div id="call-guests"></div><p role="alert" id="call-error"></p><div class="actions" id="call-actions"></div></dialog>
     <dialog id="library-sheet" aria-labelledby="library-title"><header class="sheet-head"><h2 id="library-title"></h2><button class="icon-button" data-close="library-sheet" aria-label="Close library">×</button></header>
       <div class="segment" id="gif-sources" hidden><button id="gif-online">Search GIFs</button><button id="gif-shared">Shared GIFs</button></div>
+      <div class="segment" id="shared-kinds" role="group" aria-label="Shared attachment type" hidden><button data-kind="photo">Photos</button><button data-kind="video">Videos</button><button data-kind="file">Files</button></div>
       <input type="search" id="library-search" aria-label="Search media" placeholder="Search">
-      <div id="library-grid"></div><p class="note" id="library-notice" role="status"></p><div class="actions"><button id="library-more" hidden>More</button><button id="library-import">Choose file…</button></div></dialog>
+      <div id="library-grid"></div><p class="note" id="library-notice" role="status"></p><div class="actions"><button id="library-more" hidden>More</button><button id="library-file" hidden>Choose file…</button><button id="library-import">Choose photo or video…</button></div></dialog>
     <dialog id="voice-sheet" aria-labelledby="voice-title"><header class="sheet-head"><h2 id="voice-title">Audio Message</h2><button class="icon-button" data-close="voice-sheet" aria-label="Close audio message">×</button></header>
       <p id="voice-status" role="status"></p><audio id="voice-preview" controls hidden></audio><div class="actions"><button id="voice-record">Record</button><button id="voice-use" class="primary" disabled>Use recording</button></div></dialog>
     <dialog id="message-sheet" aria-labelledby="message-title"><header class="sheet-head"><h2 id="message-title">Message</h2><button class="icon-button" data-close="message-sheet" aria-label="Close message actions">×</button></header><p class="action-quote" id="action-text"></p><div id="tapbacks"></div><div id="message-actions"></div><div id="edit-fields" hidden><label for="edit-body">Edit message</label><textarea id="edit-body" maxlength="8000"></textarea><button class="primary" id="edit-save">Save edit</button></div><p id="action-error" role="alert"></p></dialog>
-    <dialog id="thread-sheet" aria-labelledby="replies-title"><header class="sheet-head"><h2 id="replies-title">Replies</h2><button class="icon-button" data-close="thread-sheet" aria-label="Close replies">×</button></header><ol id="thread-rows"></ol><div class="actions"><button id="thread-more" hidden>More replies</button><button class="primary" id="thread-reply">Reply</button></div></dialog>
+    <dialog id="thread-sheet" aria-labelledby="replies-title"><header class="sheet-head"><h2 id="replies-title">Replies</h2><button class="icon-button" data-close="thread-sheet" aria-label="Close replies">×</button></header><ol id="thread-rows"></ol><p id="thread-error" role="alert" hidden></p><div class="actions"><button id="thread-retry" hidden>Retry</button><button id="thread-more" hidden>More replies</button><button class="primary" id="thread-reply">Reply</button></div></dialog>
     <dialog id="media-viewer" aria-labelledby="media-title">
       <header class="sheet-head"><h2 id="media-title"></h2><button type="button" id="media-download" class="small-action">Download</button><button type="button" class="icon-button" data-close="media-viewer" aria-label="Close image">×</button></header>
       <img id="media-large" alt="">
@@ -103,12 +113,54 @@
       <header class="sheet-head"><h2 id="settings-title">Settings</h2><button class="icon-button" data-close="settings" aria-label="Close settings"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="m6 6 12 12M18 6 6 18"/></svg></button></header>
       <section><h3>Messaging account</h3><div class="group"><div class="setting-row"><div class="tile green"><svg aria-hidden="true" viewBox="0 0 24 24" fill="currentColor"><path d="M12 3.5c-5 0-9 3.4-9 7.6 0 2.3 1.2 4.3 3 5.7-.2 1.4-.9 2.7-1.9 3.6 2 0 3.9-.7 5.2-1.8.9.2 1.8.3 2.7.3 5 0 9-3.4 9-7.7S17 3.5 12 3.5z"/></svg></div><div class="grow"><strong>iMessage</strong><p id="account-handles"></p></div><span class="connected"><span class="online-dot" aria-hidden="true"></span>Connected</span></div></div></section>
       <section><h3>Messages</h3><label class="setting-row" for="read-receipts"><span class="grow">Send read receipts</span><input type="checkbox" id="read-receipts"></label></section>
-      <section><h3>Messages in iCloud</h3><div class="group"><div class="setting-row"><div class="tile"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M7 18H6a4.5 4.5 0 0 1-.4-9A6.5 6.5 0 0 1 18 8a5 5 0 0 1 0 10h-1M12 12v9m-3-3 3 3 3-3"/></svg></div><div class="grow"><strong>Sync history</strong><p id="sync-status" role="status"></p></div><button id="sync-now" class="small-action">Sync Now</button></div>
+      <section><h3>Messages in iCloud</h3><div class="group"><div class="setting-row"><div class="tile"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M7 18H6a4.5 4.5 0 0 1-.4-9A6.5 6.5 0 0 1 18 8a5 5 0 0 1 0 10h-1M12 12v9m-3-3 3 3 3-3"/></svg></div><div class="grow"><strong>Sync history</strong><p id="sync-status" role="status"></p><p id="sync-library" hidden></p><button id="sync-recheck" class="link" hidden>Recheck all history</button></div><button id="sync-now" class="small-action">Sync Now</button></div>
+      <button class="setting-row" id="unmatched-open" hidden><span>Unmatched Messages</span><span id="unmatched-count"></span></button>
       <form id="trust" hidden><p class="note" id="trust-help">Choose a trusted device and enter its passcode to approve this inbox for Messages in iCloud.</p><label for="device">Trusted device</label><select id="device"></select><label for="passcode">Device passcode or password</label><input id="passcode" type="password" autocomplete="off" required aria-describedby="trust-help"><button class="primary">Approve and sync</button></form></div></section>
       <section><h3>Appearance</h3><div class="appearance" role="group" aria-label="Appearance"><button data-theme="system"><span class="swatch system" aria-hidden="true"></span>System</button><button data-theme="light"><span class="swatch light" aria-hidden="true"></span>Light</button><button data-theme="dark"><span class="swatch dark" aria-hidden="true"></span>Dark</button></div></section>
       <button id="disconnect" class="lock"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="10" width="14" height="11" rx="3"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg>Lock inbox</button>
     </dialog>
-    <dialog id="details" aria-labelledby="details-title"><header class="sheet-head"><h2 id="details-title">Conversation details</h2><button class="icon-button" data-close="details" aria-label="Close details"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="m6 6 12 12M18 6 6 18"/></svg></button></header><div class="detail-hero"><span id="detail-avatar" class="avatar" aria-hidden="true"></span><p id="detail-name"></p></div><h3 id="members-title">People</h3><ul id="members" aria-labelledby="members-title"></ul><button type="button" id="pin-chat" class="small-action">Pin conversation</button></dialog>
+    <dialog id="unmatched-sheet" aria-labelledby="unmatched-title">
+      <header class="sheet-head"><h2 id="unmatched-title">Unmatched Messages</h2><button class="icon-button" data-close="unmatched-sheet" aria-label="Close unmatched messages">×</button></header>
+      <p class="note">Read-only history from iCloud. Apple didn’t include enough information to identify the conversation.</p>
+      <input id="unmatched-search" type="search" placeholder="Search by sender or message" aria-label="Search unmatched messages" maxlength="256">
+      <ol id="unmatched-rows"></ol>
+      <p id="unmatched-status" class="note" role="status"></p>
+      <div class="actions"><button id="unmatched-newer" hidden>Newer</button><button id="unmatched-older" hidden>Older</button></div>
+    </dialog>
+    <dialog id="contact-editor" aria-labelledby="contact-title">
+      <form id="contact-form">
+        <header class="sheet-head"><h2 id="contact-title">Edit Name</h2><button class="icon-button" type="button" data-close="contact-editor" aria-label="Close name editor">×</button></header>
+        <label for="contact-name" id="contact-address"></label>
+        <input id="contact-name" maxlength="128" placeholder="Contact name" autocomplete="off">
+        <p class="note">Visible only in your web inbox. Clear the name to use the synced contact.</p>
+        <p id="contact-error" role="alert"></p>
+        <div class="actions"><button type="button" data-close="contact-editor">Cancel</button><button class="primary" id="contact-save">Save</button></div>
+      </form>
+    </dialog>
+    <dialog id="details" aria-labelledby="details-title"><header class="sheet-head"><h2 id="details-title">Conversation details</h2><button class="icon-button" data-close="details" aria-label="Close details"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="m6 6 12 12M18 6 6 18"/></svg></button></header><div class="detail-hero"><button id="edit-portrait" aria-label="Change conversation photo" title="Change conversation photo"><span id="detail-avatar" class="avatar" aria-hidden="true"></span><span class="photo-edit-badge" aria-hidden="true">✎</span></button><p id="detail-name"></p></div><h3 id="members-title">People</h3><ul id="members" aria-labelledby="members-title"></ul><div class="detail-actions">
+      <button type="button" id="shared-photos">Shared Photos &amp; Files</button>
+      <button type="button" id="rename-group" hidden>Change group name</button>
+      <button type="button" id="pin-chat">Pin conversation</button>
+    </div>
+    <form id="group-name-form" hidden>
+      <label for="group-name">Group name</label><input id="group-name" maxlength="256" autocomplete="off">
+      <p class="note">Everyone in this conversation will see the change.</p>
+      <p id="group-name-error" role="alert"></p>
+      <div class="actions"><button type="button" id="cancel-group-name">Cancel</button><button class="primary" id="save-group-name">Save</button></div>
+    </form></dialog>
+    <dialog id="portrait-sheet" aria-labelledby="portrait-title">
+      <header class="sheet-head"><h2 id="portrait-title">Conversation photo</h2><button class="icon-button" data-close="portrait-sheet" aria-label="Close photo picker">×</button></header>
+      <fieldset id="portrait-controls" aria-label="Choose a conversation photo">
+        <div id="portrait-grid"></div>
+        <div class="portrait-actions">
+          <button type="button" id="portrait-upload">Choose photo…</button>
+          <button type="button" id="portrait-initials">Initials</button>
+          <button type="button" id="portrait-auto">Automatic</button>
+        </div>
+        <input type="file" id="portrait-file" accept="image/*" hidden>
+      </fieldset>
+      <p class="note">Visible in your web inbox.</p><p id="portrait-error" role="alert"></p>
+    </dialog>
     <dialog id="file-sheet" aria-labelledby="file-title" aria-describedby="file-description">
       <form id="file-form"><h2 id="file-title">Send attachment</h2><div class="file-card"><span class="file-glyph" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/></svg></span><p id="file-description"></p></div><p id="file-error" role="alert"></p>
         <div class="actions"><button type="button" data-close="file-sheet">Cancel</button><button class="primary" id="file-send">Send</button></div>

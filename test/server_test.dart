@@ -25,13 +25,20 @@ Future<void> main() async {
     contacts: (q) => [
       {'name': 'Test contact', 'address': 'tel:+12345678901'}
     ],
-    thread: (chat, root, offset) => chat == 'chat+1' && root == 'original'
+    search: (term, offset) => {'query': term, 'offset': offset},
+    unmatched: (term, offset) => [
+      {'q': term, 'offset': offset}
+    ],
+    setContactName: (chat, address, name) {},
+    renameGroup: (chat, name) async => {'group_name': name},
+    setPortrait: (chat, art, photo) => art,
+    thread: (chat, root, offset, part) => chat == 'chat+1' && root == 'original'
         ? [
             {'text': 'root'}
           ]
         : [],
-    library: (kind, search, offset) => [
-      {'kind': kind}
+    library: (kind, search, offset, chat) => [
+      {'kind': kind, if (chat != null) 'chat': chat}
     ],
     messageAction: (chat, data) async {
       if (chat != 'chat+1') throw const WebProblem(404, 'Unknown');
@@ -45,7 +52,7 @@ Future<void> main() async {
     accountStatus: () => {'stage': 'hardware'},
     setup: (data) async => {'stage': 'account'},
     newChat: (address) async => {'name': address},
-    loadAsset: (name) => File('web/$name').readAsString(),
+    loadAsset: (name) => File('web/$name').readAsBytes(),
     checkAccess: () {
       if (!allowed) throw const WebProblem(403, 'Locked');
     },
@@ -63,14 +70,14 @@ Future<void> main() async {
     locate: (id, parent) => id == 'chat+1' && parent == 'original'
         ? 50
         : throw const WebProblem(404, 'Missing'),
-    sendFile: (id, name, mime, parent, bytes, effect, kind) async {
+    sendFile: (id, name, mime, parent, bytes, effect, kind, part) async {
       uploadEffect = effect;
       uploadKind = kind;
       final data = await bytes.expand((chunk) => chunk).toList();
       if (id != 'chat+1' || name != 'test.bin' || data.length != 3)
         throw StateError('Invalid upload');
     },
-    enqueue: (id, text, parent, effect) async =>
+    enqueue: (id, text, parent, effect, spans, part) async =>
         queue.add('$id $text ${effect ?? ""}'),
   );
   final client = HttpClient();
@@ -92,10 +99,64 @@ Future<void> main() async {
 
   try {
     for (final path in assets.keys) {
+      if (path.endsWith('.woff2')) {
+        final response = await (await client
+                .getUrl(Uri.parse('http://127.0.0.1:${server.port}$path')))
+            .close();
+        final bytes = await response.expand((chunk) => chunk).toList();
+        check(
+            response.headers.contentType?.mimeType == 'font/woff2' &&
+                ascii.decode(bytes.take(4).toList()) == 'wOF2',
+            'Local WOFF2 font');
+        continue;
+      }
       check((await call(path)).$1 == 200, 'Bundled asset $path');
     }
     check((await call('/api/chats')).$1 == 401, 'Private list');
+    const rename = '/api/group-name?chat=team';
+    check(
+        (await call(rename, body: '{"name":"Book club"}')).$1 == 401 &&
+            (await call(rename,
+                        auth: key, body: jsonEncode({'name': 'X' * 257})))
+                    .$1 ==
+                400 &&
+            (await call(rename, auth: key, body: '{"name":" Book club "}'))
+                    .$2 ==
+                '{"group_name":"Book club"}',
+        'Private group-name changes validate before dispatch');
+    check(
+        (await call('/api/search?q=blue')).$1 == 401 &&
+            (await call('/api/search?q=%20', auth: key)).$1 == 400 &&
+            (await call('/api/search?q=blue&offset=50', auth: key)).$2 ==
+                '{"query":"blue","offset":50}',
+        'Private paginated inbox search');
+    const photoRoute = '/api/portrait?chat=chat%2B1';
+    check(
+        (await call(photoRoute, body: '{"choice":"fox"}')).$1 == 401 &&
+            (await call(photoRoute, auth: key, body: '{"choice":"../invalid"}'))
+                    .$1 ==
+                400 &&
+            (await call(photoRoute, auth: key, body: '{"choice":"fox"}')).$2 ==
+                '{"portraitChoice":"fox"}',
+        'Private validated portrait selection');
     check((await call('/api/chats', auth: 'wrong')).$1 == 401, 'Bad key');
+    const archive = '/api/unmatched?q=hello&offset=50';
+    check(
+        (await call(archive)).$1 == 401 &&
+            (await call(archive, auth: key)).$2 ==
+                '[{"q":"hello","offset":50}]' &&
+            (await call(archive, auth: key, body: '{}')).$1 != 200,
+        'Authenticated read-only unmatched messages');
+    const changeName = '/api/contact-name?chat=team';
+    check(
+        (await call(changeName, auth: key, body: '{"name":1}')).$1 == 400 &&
+            (await call(changeName,
+                        auth: key,
+                        body:
+                            '{"address":"mailto:a@example.org","name":"Ren"}'))
+                    .$1 ==
+                200,
+        'Validated contact names');
     check((await call('/api/chats', auth: key)).$2.contains('chat+1'),
         'Chat list');
     check((await call('/api/chats?offset=50', auth: key)).$2 == '[]',
@@ -161,6 +222,10 @@ Future<void> main() async {
             uploadEffect == effect &&
             uploadKind == 'sticker',
         'Effect and sticker kind passed to upload');
+    check(
+        (await call('/api/library?kind=photo&chat=chat%2B1', auth: key)).$2 ==
+            '[{"kind":"photo","chat":"chat+1"}]',
+        'Scoped photo library');
     for (final route in [
       '/api/thread?chat=chat%2B1&root=original',
       '/api/library?kind=gif'
@@ -245,6 +310,60 @@ Future<void> main() async {
     final update = call('/api/changes?since=1', auth: key);
     changed.complete(2);
     check((await update).$2 == '{"revision":2}', 'Wake waiting client');
+    for (final invalid in [
+      [
+        {
+          'start': 1,
+          'end': 2,
+          'styles': ['bold']
+        }
+      ],
+      [
+        {
+          'start': 0,
+          'end': 3,
+          'styles': ['bold', 'ripple']
+        }
+      ],
+      [
+        {
+          'start': 0,
+          'end': 3,
+          'styles': ['unknown']
+        }
+      ],
+      [
+        {
+          'start': 0,
+          'end': 3,
+          'styles': ['bold']
+        },
+        {
+          'start': 2,
+          'end': 3,
+          'styles': ['italic']
+        }
+      ],
+      [
+        {
+          'start': -1,
+          'end': 1,
+          'styles': ['bold']
+        }
+      ],
+    ]) {
+      check(
+          (await call(path,
+                      auth: key,
+                      body: jsonEncode({'text': '🎉x', 'spans': invalid})))
+                  .$1 ==
+              400,
+          'Reject malformed rich text');
+    }
+    check(
+        (await call(path, auth: key, body: '{"text":"hi","part":false}')).$1 ==
+            400,
+        'Validate selected part');
     allowed = false;
     check((await call(path, auth: key)).$1 == 403, 'Locked read');
     check((await call(path, auth: key, body: '{"text":"blocked"}')).$1 == 403,

@@ -28,6 +28,61 @@ String? checkedEffect(Object? value) {
   return value;
 }
 
+List<Row> checkedSpans(String text, Object? input) {
+  if (input == null) return [];
+  const flags = {'bold', 'italic', 'underline', 'strikethrough'};
+  const effects = {
+    'big',
+    'small',
+    'shake',
+    'nod',
+    'explode',
+    'ripple',
+    'bloom',
+    'jitter'
+  };
+  const invalid = WebProblem(400, 'Invalid text formatting.');
+  if (input is! List || input.length > 512) throw invalid;
+  final result = <Row>[];
+  var previous = 0;
+  bool boundary(int n) =>
+      n == 0 ||
+      n == text.length ||
+      !(text.codeUnitAt(n) >= 0xdc00 &&
+          text.codeUnitAt(n) <= 0xdfff &&
+          text.codeUnitAt(n - 1) >= 0xd800 &&
+          text.codeUnitAt(n - 1) <= 0xdbff);
+  for (final range in input) {
+    if (range is! Map) throw invalid;
+    final start = range['start'], end = range['end'], styles = range['styles'];
+    if (start is! int ||
+        end is! int ||
+        start < previous ||
+        end <= start ||
+        end > text.length ||
+        !boundary(start) ||
+        !boundary(end) ||
+        styles is! List ||
+        styles.isEmpty ||
+        styles.length > 4 ||
+        styles.toSet().length != styles.length ||
+        !(styles.every(flags.contains) ||
+            (styles.length == 1 && effects.contains(styles.first))))
+      throw invalid;
+    result
+        .add({'start': start, 'end': end, 'styles': List<String>.from(styles)});
+    previous = end;
+  }
+  return result;
+}
+
+int? checkedPart(Object? value) {
+  if (value == null) return null;
+  if (value is! int || value < 0 || value > 65535)
+    throw const WebProblem(400, 'Invalid message part.');
+  return value;
+}
+
 class WebProblem implements Exception {
   final int status;
   final String message;
@@ -35,9 +90,28 @@ class WebProblem implements Exception {
 }
 
 // Only these bundled files can be requested. API responses never enter a cache.
+const portraitArt = [
+  'fox',
+  'cat-face',
+  'rabbit-face',
+  'star-struck',
+  'unicorn',
+  'panda',
+  'koala',
+  'smiling-face-with-sunglasses',
+  'bear',
+  'curly-hair',
+  'beard',
+  'red-hair',
+  'astronaut',
+  'crown',
+  'silver-hair'
+];
 const assets = {
   '/': ('index.html', 'text/html'),
   '/app.css': ('app.css', 'text/css'),
+  '/fonts/inter-latin.woff2': ('fonts/inter-latin.woff2', 'font/woff2'),
+  '/fonts/OFL.txt': ('fonts/OFL.txt', 'text/plain'),
   '/features.css': ('features.css', 'text/css'),
   '/effects.js': ('effects.js', 'application/javascript'),
   '/features.js': ('features.js', 'application/javascript'),
@@ -48,12 +122,12 @@ const assets = {
 
 Future<HttpServer> serveInbox({
   required String key,
-  required Future<String> Function(String name) loadAsset,
+  required Future<List<int>> Function(String name) loadAsset,
   required void Function() checkAccess,
   required Future<List<Row>> Function(int offset) chats,
   required Future<List<Row>> Function(String chat, int offset) messages,
-  required Future<void> Function(
-          String chat, String text, String? parent, String? effect)
+  required Future<void> Function(String chat, String text, String? parent,
+          String? effect, List<Row> spans, int? part)
       enqueue,
   required Row Function() accountStatus,
   required Future<Row> Function(Map body) setup,
@@ -61,17 +135,23 @@ Future<HttpServer> serveInbox({
   Future<Row> Function(Map body)? sync,
   Future<File> Function(String record)? attachment,
   Row? Function(String hash)? portrait,
+  String? Function(String chat, String? art, List<int>? photo)? setPortrait,
   Future<int> Function(int? previous)? changes,
   void Function(String chat, bool pinned)? setPinned,
   void Function(String chat, String before)? movePin,
   List<Row> Function(String term)? contacts,
+  void Function(String chat, String address, String name)? setContactName,
+  List<Row> Function(String term, int offset)? unmatched,
+  Row Function(String term, int offset)? search,
   int Function(String chat, String id)? locate,
   Future<void> Function(String chat, String name, String mime, String? parent,
-          Stream<List<int>> bytes, String? effect, String? kind)?
+          Stream<List<int>> bytes, String? effect, String? kind, int? part)?
       sendFile,
-  List<Row> Function(String chat, String root, int offset)? thread,
-  List<Row> Function(String kind, String search, int offset)? library,
+  List<Row> Function(String chat, String root, int offset, int? part)? thread,
+  List<Row> Function(String kind, String search, int offset, String? chat)?
+      library,
   Future<void> Function(String chat, Map data)? messageAction,
+  Future<Row> Function(String chat, String name)? renameGroup,
   Future<Row> Function(String, Map)? callAction,
   Row? Function()? callStatus,
   Future<Row> Function(List<String>)? newConversation,
@@ -92,14 +172,23 @@ Future<HttpServer> serveInbox({
       ..set('X-Content-Type-Options', 'nosniff')
       ..set('Referrer-Policy', 'no-referrer')
       ..set('Content-Security-Policy',
-          "default-src 'none'; style-src 'self'; script-src 'self'; connect-src 'self'; img-src 'self' blob: data:; media-src blob: 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'");
+          "default-src 'none'; style-src 'self'; font-src 'self'; script-src 'self'; connect-src 'self'; img-src 'self' blob: data:; media-src blob: 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'");
     try {
       final path = request.uri.path;
-      final asset = assets[path];
+      final asset = assets[path] ??
+          (portraitArt.any((id) => path == '/portraits/$id.png')
+              ? (path.substring(1), 'image/png')
+              : null);
       if (asset != null && request.method == 'GET') {
-        response.headers.contentType =
-            ContentType.parse('${asset.$2}; charset=utf-8');
-        response.write(await loadAsset(asset.$1));
+        // Bundled artwork and fonts never change between builds of the page.
+        if (path.startsWith('/portraits/') || path.startsWith('/fonts/'))
+          response.headers
+              .set('Cache-Control', 'private, max-age=604800, immutable');
+        response.headers.contentType = ContentType.parse(
+            asset.$2.startsWith('image/') || asset.$2.startsWith('font/')
+                ? asset.$2
+                : '${asset.$2}; charset=utf-8');
+        response.add(await loadAsset(asset.$1));
         return;
       }
       if (!path.startsWith('/api/'))
@@ -129,6 +218,8 @@ Future<HttpServer> serveInbox({
         if (row == null)
           throw const WebProblem(404, 'Contact photo unavailable.');
         response.headers.contentType = ContentType.parse(row['mime'] as String);
+        if (row['crop'] is String)
+          response.headers.set('X-Portrait-Crop', row['crop'] as String);
         response.add(row['data'] as List<int>);
         return;
       }
@@ -165,8 +256,14 @@ Future<HttpServer> serveInbox({
           request.method == 'GET' &&
           thread != null &&
           chat.isNotEmpty) {
-        result =
-            thread(chat, request.uri.queryParameters['root'] ?? '', offset);
+        result = thread(
+            chat,
+            request.uri.queryParameters['root'] ?? '',
+            offset,
+            request.uri.queryParameters.containsKey('part')
+                ? checkedPart(
+                    int.tryParse(request.uri.queryParameters['part']!) ?? -1)
+                : null);
       } else if (path == '/api/gifs' && request.method == 'GET') {
         result =
             await gifs.search(request.uri.queryParameters['q'] ?? '', offset);
@@ -175,9 +272,11 @@ Future<HttpServer> serveInbox({
           library != null) {
         final kind = request.uri.queryParameters['kind'],
             search = request.uri.queryParameters['q'] ?? '';
-        if (!{'gif', 'sticker', 'photo'}.contains(kind) || search.length > 200)
+        if (!{'gif', 'sticker', 'photo', 'video', 'file'}.contains(kind) ||
+            search.length > 200)
           throw const WebProblem(400, 'Invalid media search.');
-        result = library(kind!, search, offset);
+        result =
+            library(kind!, search, offset, request.uri.queryParameters['chat']);
       } else if (path == '/api/action' &&
           request.method == 'POST' &&
           messageAction != null &&
@@ -186,6 +285,51 @@ Future<HttpServer> serveInbox({
         checkAccess();
         await messageAction(chat, data);
         result = {'submitted': true};
+      } else if (path == '/api/group-name' &&
+          request.method == 'POST' &&
+          chat.isNotEmpty &&
+          renameGroup != null) {
+        final name = (await readBody(request))['name'];
+        if (name is! String ||
+            name.length > 256 ||
+            name.contains(RegExp(r'[\x00-\x1f\x7f]')))
+          throw const WebProblem(
+              400, 'Choose a group name of up to 256 characters.');
+        checkAccess();
+        final row = await renameGroup(chat, name.trim());
+        result = {'group_name': row['group_name']};
+      } else if (path == '/api/portrait' &&
+          request.method == 'POST' &&
+          chat.isNotEmpty &&
+          setPortrait != null) {
+        String? art;
+        List<int>? photo;
+        if (request.headers.contentType?.mimeType == 'image/jpeg') {
+          final bytes = <int>[];
+          await for (final chunk
+              in request.timeout(const Duration(seconds: 15))) {
+            if (bytes.length + chunk.length > 512 * 1024)
+              throw const WebProblem(413, 'Photo exceeds 512 KB.');
+            bytes.addAll(chunk);
+          }
+          if (bytes.length < 4 ||
+              bytes[0] != 255 ||
+              bytes[1] != 216 ||
+              bytes[2] != 255 ||
+              bytes[bytes.length - 2] != 255 ||
+              bytes.last != 217)
+            throw const WebProblem(415, 'Choose a JPEG photo.');
+          photo = bytes;
+        } else {
+          final choice = (await readBody(request))['choice'];
+          if (choice != 'automatic' &&
+              choice != 'initials' &&
+              !portraitArt.contains(choice))
+            throw const WebProblem(400, 'Unknown portrait.');
+          art = choice == 'automatic' ? null : choice as String;
+        }
+        checkAccess();
+        result = {'portraitChoice': setPortrait(chat, art, photo)};
       } else if (path == '/api/move-pin' &&
           request.method == 'POST' &&
           movePin != null &&
@@ -205,6 +349,29 @@ Future<HttpServer> serveInbox({
         checkAccess();
         setPinned(chat, value);
         result = {'pinned': value};
+      } else if (path == '/api/unmatched' &&
+          request.method == 'GET' &&
+          unmatched != null) {
+        final term = (request.uri.queryParameters['q'] ?? '').trim();
+        if (term.length > 256)
+          throw const WebProblem(400, 'Search is too long.');
+        result = unmatched(term, offset);
+      } else if (path == '/api/contact-name' &&
+          request.method == 'POST' &&
+          chat.isNotEmpty &&
+          setContactName != null) {
+        final data = await readBody(request);
+        final name = data['name'], address = data['address'];
+        if (address is! String ||
+            address.isEmpty ||
+            address.length > 320 ||
+            name is! String ||
+            name.length > 128 ||
+            name.contains(RegExp(r'[\x00-\x1f\x7f]')))
+          throw const WebProblem(400, 'Enter a name of up to 128 characters.');
+        checkAccess();
+        setContactName(chat, address, name.trim());
+        result = {'saved': true};
       } else if (path == '/api/contacts' &&
           request.method == 'GET' &&
           contacts != null) {
@@ -259,6 +426,13 @@ Future<HttpServer> serveInbox({
         }
       } else if (path == '/api/chats' && request.method == 'GET') {
         result = await chats(offset);
+      } else if (path == '/api/search' &&
+          request.method == 'GET' &&
+          search != null) {
+        final term = (request.uri.queryParameters['q'] ?? '').trim();
+        if (term.isEmpty || term.length > 256)
+          throw const WebProblem(400, 'Enter 1–256 characters to search.');
+        result = search(term, offset);
       } else if (path == '/api/locate' &&
           chat.isNotEmpty &&
           request.method == 'GET' &&
@@ -299,7 +473,11 @@ Future<HttpServer> serveInbox({
             parent,
             bytes,
             effect,
-            kind);
+            kind,
+            request.uri.queryParameters.containsKey('part')
+                ? checkedPart(
+                    int.tryParse(request.uri.queryParameters['part']!) ?? -1)
+                : null);
         response.statusCode = 202;
         result = {'queued': true};
       } else if (path == '/api/messages' &&
@@ -318,7 +496,12 @@ Future<HttpServer> serveInbox({
         }
         checkAccess();
         await enqueue(
-            chat, text, parent as String?, checkedEffect(body['effect']));
+            chat,
+            text,
+            parent as String?,
+            checkedEffect(body['effect']),
+            checkedSpans(text, body['spans']),
+            checkedPart(body['part']));
         response.statusCode = 202;
         result = {'queued': true};
       } else {

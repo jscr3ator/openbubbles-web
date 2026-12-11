@@ -44,6 +44,8 @@ Future<void> main() async {
   }
   // Start incremental imports only after the owner has completed the first sync.
   Timer.periodic(const Duration(minutes: 15), (_) {
+    if (account.stage == 'ready')
+      unawaited(account.cloud.fetchSharedProfiles());
     if (account.stage == 'ready' &&
         account.cloud.phase != 'approval' &&
         history.preference('last-sync') != null) {
@@ -53,7 +55,7 @@ Future<void> main() async {
   final server = await serveInbox(
     port: int.parse(Platform.environment['OBWEB_PORT'] ?? '8741'),
     key: keyFile.readAsStringSync().trim(),
-    loadAsset: (name) => File('web/$name').readAsString(),
+    loadAsset: (name) => File('web/$name').readAsBytes(),
     accountStatus: () => account.status,
     setup: account.setup,
     sync: account.cloud.action,
@@ -63,12 +65,17 @@ Future<void> main() async {
     setPinned: history.setPinned,
     movePin: history.movePin,
     contacts: history.contacts,
+    setContactName: history.setContactName,
+    unmatched: history.unmatched,
+    search: history.search,
     thread: history.thread,
     library: history.library,
     messageAction: account.action,
+    renameGroup: account.renameGroup,
     attachment: account.cloud.download,
     portrait: (hash) => history.db.select(
-        'SELECT mime,data FROM portrait WHERE hash=?', [hash]).firstOrNull,
+        'SELECT mime,data,crop FROM portrait WHERE hash=?', [hash]).firstOrNull,
+    setPortrait: account.cloud.setPortrait,
     newChat: account.newChat,
     newConversation: account.newConversation,
     signal: account.signal,
@@ -82,7 +89,8 @@ Future<void> main() async {
     messages: (id, offset) async => history.messages(id, offset),
     locate: history.locate,
     sendFile: account.sendFile,
-    enqueue: account.send,
+    enqueue: (id, text, parent, effect, spans, part) =>
+        account.send(id, text, parent, effect, spans: spans, selected: part),
   );
   stdout
       .writeln('OpenBubbles Web listening on http://127.0.0.1:${server.port}');

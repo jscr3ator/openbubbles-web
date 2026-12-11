@@ -8,6 +8,7 @@ import '../.runtime/lib/rust/lib.dart' as native;
 import '../host/server.dart';
 import '../host/media.dart';
 import 'history.dart';
+import 'body.dart';
 import 'cloud.dart';
 import 'calls.dart';
 
@@ -282,6 +283,11 @@ class Account {
     messaging = split.$2;
     stage = 'ready';
     unawaited(receive(watcher.$3, split.$1));
+    unawaited(cloud.fetchSharedProfiles());
+    if (history.preference('sync-requested') == 'true' ||
+        history.preference('last-sync') != null) {
+      unawaited(cloud.action({}));
+    }
   }
 
   Future<void> receive(
@@ -342,17 +348,39 @@ class Account {
   }
 
   Future<void> received(api.MessageInst msg) async {
-    if (!msg.verificationFailed &&
-        msg.sender != null &&
-        !handles.contains(msg.sender)) {
-      if (msg.message is api.Message_Delivered)
-        history.confirm(msg.id, 'delivered');
-      if (msg.message is api.Message_Read) history.confirm(msg.id, 'read');
-    }
     final c = msg.conversation, m = msg.message, sender = msg.sender;
-    if (c == null || sender == null || msg.verificationFailed) return;
+    if (sender == null || msg.verificationFailed) return;
+    final profile = switch (m) {
+      api.Message_ShareProfile(:final field0) => field0,
+      api.Message_Message(:final field0)
+          when field0.service is api.MessageType_IMessage =>
+        field0.embeddedProfile,
+      api.Message_React(:final field0) => field0.embeddedProfile,
+      _ => null
+    };
+    if (profile != null) {
+      try {
+        await cloud.queueProfile(sender, profile, msg.sentTimestamp);
+      } on Exception {
+        // An unusable profile must not interrupt delivery of its carrier message.
+      }
+    }
+    if (m is api.Message_MarkUnread || m is api.Message_Read) {
+      if (handles.contains(sender)) {
+        history.deviceReadState(
+            msg.id, msg.sentTimestamp, m is api.Message_MarkUnread);
+      }
+      if (m is api.Message_MarkUnread) return;
+    }
+    if (m is api.Message_Delivered || m is api.Message_Read) {
+      history.receipt(
+          msg.id, sender, m is api.Message_Read ? 'read' : 'delivered');
+      return;
+    }
+    if (c == null) return;
     if (m is! api.Message_Typing &&
         m is! api.Message_Message &&
+        m is! api.Message_RenameMessage &&
         m is! api.Message_React &&
         m is! api.Message_Edit &&
         m is! api.Message_Unsend) return;
@@ -366,6 +394,22 @@ class Account {
     final id = members.length == 1
         ? members.first
         : history.groupThread(members, c.senderGuid, c.afterGuid, c.cvName);
+    if (m is api.Message_RenameMessage) {
+      if (members.length < 2 || !c.participants.any(handles.contains)) return;
+      final known = history.db
+          .select('SELECT members FROM chat WHERE id=?', [id]).firstOrNull;
+      if (known != null) {
+        final roster = jsonDecode(known['members'] as String) as List;
+        if (roster.length < 2 || (!mine && !roster.contains(sender))) return;
+      }
+      cloud.transaction(() {
+        if (known == null)
+          history.saveChat(id, members, own, c.senderGuid, c.cvName);
+        history.saveRename(
+            id, msg.id, sender, m.field0.newName, msg.sentTimestamp, mine);
+      });
+      return;
+    }
     if (m is api.Message_Typing) {
       if (!mine) history.typing(id, sender, m.field0);
       return;
@@ -404,6 +448,10 @@ class Account {
         mine,
         msg.sentTimestamp,
         'sent');
+    final runs = nativeRuns(msg.id, normal.parts);
+    if (runs.isNotEmpty && normal.subject?.isNotEmpty == true)
+      runs.first['subject'] = normal.subject;
+    cloud.transaction(() => history.saveParts(msg.id, runs));
     replayChanges(id, msg.id);
     if (history.withdrawn(msg.id)) return;
     history.setEffect(msg.id, normal.effect);
@@ -413,6 +461,9 @@ class Account {
       final part = normal.parts.field0[i].part_;
       if (part is api.MessagePart_Attachment)
         await saveFile(msg.id, i, part.field0,
+            partIndex: runs
+                .where((r) => r['file'] == 'live/${msg.id}/$i')
+                .first['part'] as int,
             kind: normal.voice
                 ? 'voice'
                 : (normal.parts.field0[i].ext is api.PartExtension_Sticker ||
@@ -492,12 +543,17 @@ class Account {
   }
 
   Future<void> saveFile(String id, int index, api.Attachment file,
-      {String? kind}) async {
+      {String? kind, int partIndex = 0}) async {
     final record = 'live/$id/$index';
     final data = await api.saveAttachment(att: file);
     final size = await file.getSize();
     cloud.transaction(() {
-      if (history.withdrawn(id)) return;
+      final stored = history.part(id, partIndex);
+      if (history.withdrawn(id) ||
+          stored?['withdrawn'] == 1 ||
+          (stored?['edited'] != null &&
+              !(stored!['runs'] as List).any((r) => r['file'] == record)))
+        return;
       history.db.execute(
           'INSERT OR REPLACE INTO live_file VALUES(?,?)', [record, data]);
       history.db.execute(
@@ -511,10 +567,17 @@ class Account {
     });
   }
 
-  Future<void> sendFile(String id, String name, String mime, String? parent,
-      Stream<List<int>> bytes, String? effect, String? kind) async {
+  Future<void> sendFile(
+      String id,
+      String name,
+      String mime,
+      String? parent,
+      Stream<List<int>> bytes,
+      String? effect,
+      String? kind,
+      int? selected) async {
     history.chat(id);
-    if (parent != null) history.replyTarget(id, parent);
+    if (parent != null) history.replyTarget(id, parent, selected: selected);
     final temp = await Directory(path).createTemp('upload-');
     try {
       var file = File('${temp.path}/asset');
@@ -575,7 +638,10 @@ class Account {
       if (attachment == null)
         throw const WebProblem(502, 'File upload did not finish.');
       await send(id, name, parent, effect,
-          attachment: attachment, kind: kind, extension: extension);
+          attachment: attachment,
+          kind: kind,
+          extension: extension,
+          selected: selected);
     } finally {
       await temp.delete(recursive: true);
     }
@@ -591,6 +657,21 @@ class Account {
   };
   static const plain = api.TextFormat.flags(api.TextFlags(
       bold: false, italic: false, underline: false, strikethrough: false));
+  static const _emojiUnit =
+      r'\p{Extended_Pictographic}[\uFE0E\uFE0F]?\p{Emoji_Modifier}?';
+  static final _emoji = RegExp(
+      r'^(?:\p{Regional_Indicator}{2}|[0-9#*]\uFE0F?\u20E3|'
+      '$_emojiUnit(?:\u200D$_emojiUnit)*'
+      r'(?:[\u{E0020}-\u{E007E}]+\u{E007F})?)$',
+      unicode: true);
+  static api.Reaction tapback(String icon) {
+    final classic = reactions[icon];
+    if (classic != null) return classic;
+    if (icon.length > 64 || !_emoji.hasMatch(icon) || icon.trim() != icon)
+      throw const WebProblem(400, 'Choose a single emoji for this Tapback.');
+    return api.Reaction.emoji(icon);
+  }
+
   api.ConversationData conversation(Row chat) => api.ConversationData(
       participants: {
         ...List<String>.from(jsonDecode(chat['members'] as String)),
@@ -626,52 +707,97 @@ class Account {
     final part = withdrawn
         ? message.field0.editPart
         : (message as api.Message_Edit).field0.editPart;
-    if (part != 0)
-      return; // The web transcript has one editable text body per message.
-    final text = withdrawn
-        ? 'Message unsent'
-        : (message as api.Message_Edit)
-            .field0
-            .newParts
-            .field0
-            .map((p) => switch (p.part_) {
-                  api.MessagePart_Text(:final field0) => field0,
-                  api.MessagePart_Mention(:final field1) => field1,
-                  _ => ''
-                })
-            .join();
-    applyEdit(chat, target, sender, text, withdrawn, time);
+    final runs = withdrawn
+        ? <Row>[]
+        : nativeRuns(target, (message as api.Message_Edit).field0.newParts);
+    applyEdit(chat, target, sender,
+        withdrawn ? 'Message unsent' : runText(runs), withdrawn, time,
+        part: part, runs: runs);
   }
 
   void applyEdit(String chat, String target, String sender, String text,
-      bool withdrawn, int time) {
+      bool withdrawn, int time,
+      {int part = 0, List<Row>? runs}) {
     final row = history.db.select(
         'SELECT sender,mine FROM message WHERE id=? AND chat_id=?',
         [target, chat]).firstOrNull;
-    if (row == null) {
-      history.db.execute(
-          'INSERT OR IGNORE INTO pending_change(chat,target,sender,time,text,withdrawn) VALUES(?,?,?,?,?,?)',
-          [chat, target, sender, time, text, withdrawn ? 1 : 0]);
+    final structured = history.partsFor({target})[target] ?? [];
+    final selected = structured.where((r) => r['part'] == part).firstOrNull;
+    if (row == null || (part != 0 && structured.isEmpty)) {
+      history.db
+          .execute('INSERT OR IGNORE INTO pending_part VALUES(?,?,?,?,?,?,?)', [
+        chat,
+        target,
+        sender,
+        time,
+        part,
+        jsonEncode(runs ??
+            [
+              {'text': text}
+            ]),
+        withdrawn ? 1 : 0
+      ]);
       return;
     }
+    if (selected == null && structured.isNotEmpty) return;
     if (sender != row['sender'] &&
         !(row['mine'] == 1 && handles.contains(sender))) return;
-    final meta = history.db.select(
-        'SELECT edited,withdrawn FROM message_extra WHERE id=?',
-        [target]).firstOrNull;
+    final meta = selected ??
+        history.db.select(
+            'SELECT edited,withdrawn FROM message_extra WHERE id=?',
+            [target]).firstOrNull;
     if (meta?['withdrawn'] == 1 ||
         (!withdrawn && (meta?['edited'] as int? ?? -1) >= time)) return;
     cloud.transaction(() {
-      history.db
-          .execute('UPDATE message SET text=? WHERE id=?', [text, target]);
-      history.db.execute(
-          'INSERT INTO message_extra(id,edited,withdrawn,edits) VALUES(?,?,?,1) ON CONFLICT(id) DO UPDATE SET edited=excluded.edited,withdrawn=excluded.withdrawn,edits=edits+1',
-          [target, time, withdrawn ? 1 : 0]);
-      if (withdrawn) {
-        history.db
-            .execute('DELETE FROM message_file WHERE message=?', [target]);
+      var allGone = withdrawn, preview = text;
+      if (selected != null) {
+        final previous = selected['runs'] as List<Row>;
+        final nextRuns = <Row>[
+          if (!withdrawn)
+            for (final r in runs ??
+                [
+                  {'text': text}
+                ])
+              {...r, 'part': part}
+        ];
+        if (nextRuns.isNotEmpty && previous.firstOrNull?['subject'] != null)
+          nextRuns.first['subject'] = previous.first['subject'];
+        for (final r in previous) {
+          if (r['file'] != null &&
+              !nextRuns.any((n) => n['file'] == r['file'])) {
+            history.db.execute(
+                'DELETE FROM message_file WHERE message=? AND guid=?',
+                [target, r['file']]);
+          }
+        }
         history.db.execute(
-            'DELETE FROM reaction WHERE chat=? AND target=?', [chat, target]);
+            'UPDATE body_part SET runs=?,edited=?,edits=edits+1,withdrawn=? WHERE id=? AND part=?',
+            [jsonEncode(nextRuns), time, withdrawn ? 1 : 0, target, part]);
+        final remaining = (history.partsFor({target})[target] ?? [])
+            .where((p) => p['withdrawn'] != 1);
+        allGone = remaining.isEmpty;
+        if (!allGone) {
+          final surviving =
+              remaining.expand((p) => p['runs'] as List<Row>).toList();
+          preview = [
+            if (surviving.firstOrNull?['subject'] != null)
+              surviving.first['subject'],
+            runText(surviving)
+          ].join('\n');
+        }
+      }
+      history.db.execute('UPDATE message SET text=? WHERE id=?',
+          [allGone ? 'Message unsent' : preview, target]);
+      history.db.execute(
+          'INSERT INTO message_extra(id,edited,withdrawn,edits) VALUES(?,?,?,1) ON CONFLICT(id) DO UPDATE SET edited=max(coalesce(edited,0),excluded.edited),withdrawn=excluded.withdrawn,edits=edits+1',
+          [target, time, allGone ? 1 : 0]);
+      if (withdrawn) {
+        history.db.execute(
+            'DELETE FROM reaction WHERE chat=? AND target=? AND part=?',
+            [chat, target, part]);
+        if (allGone)
+          history.db
+              .execute('DELETE FROM message_file WHERE message=?', [target]);
       }
     });
   }
@@ -680,11 +806,32 @@ class Account {
     final pending = history.db.select(
         'SELECT * FROM pending_change WHERE chat=? AND target=? ORDER BY time',
         [chat, target]);
-    if (pending.isEmpty) return;
+    final pendingParts = history.db.select(
+        'SELECT * FROM pending_part WHERE chat=? AND target=? ORDER BY time',
+        [chat, target]);
+    if (pending.isEmpty && pendingParts.isEmpty) return;
     cloud.transaction(() {
       for (final row in pending) {
         applyEdit(chat, target, row['sender'] as String, row['text'] as String,
             row['withdrawn'] == 1, row['time'] as int);
+      }
+      for (final row in pendingParts) {
+        if (row['part'] != 0 &&
+            history.part(target, row['part'] as int) == null) continue;
+        final runs = (jsonDecode(row['runs'] as String) as List).cast<Row>();
+        applyEdit(chat, target, row['sender'] as String, runText(runs),
+            row['withdrawn'] == 1, row['time'] as int,
+            part: row['part'] as int, runs: runs);
+        history.db.execute(
+            'DELETE FROM pending_part WHERE chat=? AND target=? AND sender=? AND time=? AND part=? AND withdrawn=?',
+            [
+              chat,
+              target,
+              row['sender'],
+              row['time'],
+              row['part'],
+              row['withdrawn']
+            ]);
       }
       history.db.execute('DELETE FROM pending_change WHERE chat=? AND target=?',
           [chat, target]);
@@ -710,30 +857,42 @@ class Account {
         action = field(body, 'action');
     final row = history.db.select(
         """SELECT m.*,x.edits,x.withdrawn, EXISTS(SELECT 1 FROM message_file f WHERE f.message=m.id) AS has_files
-      FROM message m LEFT JOIN message_extra x ON x.id=m.id WHERE m.id=? AND m.chat_id=?""",
+      FROM message m LEFT JOIN message_extra x ON x.id=m.id WHERE m.id=? AND m.chat_id=?
+      AND NOT EXISTS (SELECT 1 FROM group_rename g WHERE g.id=m.id)""",
         [id, chatId]).firstOrNull;
     if (row == null || row['withdrawn'] == 1)
       throw const WebProblem(404, 'Message unavailable.');
+    final parts = history.partsFor({id})[id] ?? [];
+    final idx =
+        checkedPart(body['part']) ?? (parts.firstOrNull?['part'] as int? ?? 0);
+    final selected = parts.where((p) => p['part'] == idx).firstOrNull;
+    if ((selected == null && (idx != 0 || parts.isNotEmpty)) ||
+        selected?['withdrawn'] == 1)
+      throw const WebProblem(404, 'Message part unavailable.');
+    final selectedRuns = selected?['runs'] as List<Row>?;
     final sender = chat['sender'] as String,
         now = DateTime.now().millisecondsSinceEpoch;
     late api.Message mutation;
     if (action == 'react') {
       final icon = field(body, 'icon'), enabled = body['enabled'];
-      if (!reactions.containsKey(icon) || enabled is! bool)
-        throw const WebProblem(400, 'Invalid Tapback.');
+      if (enabled is! bool) throw const WebProblem(400, 'Invalid Tapback.');
       mutation = api.Message.react(api.ReactMessage(
           toUuid: id,
-          toPart: 0,
-          toText: row['text'] as String,
+          toPart: idx,
+          toText: selectedRuns == null
+              ? row['text'] as String
+              : runText(selectedRuns),
           reaction: api.ReactMessageType.react(
-              reaction: reactions[icon]!, enable: enabled)));
+              reaction: tapback(icon), enable: enabled)));
     } else if (action == 'edit' || action == 'unsend') {
       final edit = action == 'edit';
       if (row['mine'] != 1 ||
           ['failed', 'unconfirmed', 'sending'].contains(row['status']) ||
           now - (row['time'] as int) > (edit ? 15 : 2) * 60000 ||
           (edit &&
-              ((row['edits'] as int? ?? 0) >= 5 || row['has_files'] == 1))) {
+              (((selected ?? row)['edits'] as int? ?? 0) >= 5 ||
+                  (selectedRuns?.any((r) => r['file'] != null) ??
+                      (row['has_files'] == 1))))) {
         throw const WebProblem(409, 'This message can no longer be changed.');
       }
       if (edit) {
@@ -742,13 +901,11 @@ class Account {
           throw const WebProblem(400, 'Enter 1–8000 characters.');
         mutation = api.Message.edit(api.EditMessage(
             tuuid: id,
-            editPart: 0,
-            newParts: api.MessageParts(field0: [
-              api.IndexedMessagePart(part_: api.MessagePart.text(text, plain))
-            ])));
+            editPart: idx,
+            newParts: formatText(text, checkedSpans(text, body['spans']))));
       } else {
         mutation =
-            api.Message.unsend(api.UnsendMessage(tuuid: id, editPart: 0));
+            api.Message.unsend(api.UnsendMessage(tuuid: id, editPart: idx));
       }
     } else {
       throw const WebProblem(400, 'Unknown message action.');
@@ -756,6 +913,11 @@ class Account {
     final msg = await api.newMsg(
         sender: sender, conversation: conversation(chat), message: mutation);
     msg.sentTimestamp = now;
+    await sendConfirmed(msg);
+    applyAction(chatId, sender, mutation, msg.sentTimestamp);
+  }
+
+  Future<void> sendConfirmed(api.MessageInst msg) async {
     final confirmation = Completer<bool>();
     _confirmations[msg.id] = confirmation;
     try {
@@ -767,9 +929,31 @@ class Account {
                   'Action delivery unconfirmed. Check the conversation before retrying.'))) {
         throw const WebProblem(502, 'iMessage could not deliver this action.');
       }
-      applyAction(chatId, sender, mutation, msg.sentTimestamp);
     } finally {
       _confirmations.remove(msg.id);
+    }
+  }
+
+  final _renaming = <String>{};
+  Future<Row> renameGroup(String id, String name) async {
+    final chat = history.chat(id);
+    if ((jsonDecode(chat['members'] as String) as List).length < 2)
+      throw const WebProblem(400, 'Choose a group conversation.');
+    if ((chat['group_name'] ?? '') == name) return chat;
+    if (!_renaming.add(id))
+      throw const WebProblem(409, 'A group name change is in progress.');
+    try {
+      final msg = await api.newMsg(
+          sender: chat['sender'] as String,
+          conversation: conversation(chat),
+          message: api.Message.renameMessage(api.RenameMessage(newName: name)));
+      msg.sentTimestamp = DateTime.now().millisecondsSinceEpoch;
+      await sendConfirmed(msg);
+      cloud.transaction(() => history.saveRename(
+          id, msg.id, chat['sender'] as String, name, msg.sentTimestamp, true));
+      return history.chat(id);
+    } finally {
+      _renaming.remove(id);
     }
   }
 
@@ -777,8 +961,12 @@ class Account {
       String id, String text, String? parent, String? effect,
       {api.Attachment? attachment,
       String? kind,
-      api.PartExtension? extension}) async {
-    final target = parent == null ? null : history.replyTarget(id, parent);
+      api.PartExtension? extension,
+      List<Row> spans = const [],
+      int? selected}) async {
+    final target = parent == null
+        ? null
+        : history.replyTarget(id, parent, selected: selected);
     final root = (target?['parent'] ?? target?['id']) as String?;
     final part = target == null
         ? null
@@ -790,13 +978,13 @@ class Account {
         conversation: conversation(chat),
         sender: sender,
         message: api.Message.message(api.NormalMessage(
-            parts: api.MessageParts(field0: [
-              api.IndexedMessagePart(
-                  ext: extension,
-                  part_: attachment == null
-                      ? api.MessagePart.text(text, plain)
-                      : api.MessagePart.attachment(attachment))
-            ]),
+            parts: attachment == null
+                ? formatText(text, spans)
+                : api.MessageParts(field0: [
+                    api.IndexedMessagePart(
+                        ext: extension,
+                        part_: api.MessagePart.attachment(attachment))
+                  ]),
             effect: effect,
             replyGuid: root,
             replyPart: part,
@@ -807,9 +995,15 @@ class Account {
   Future<void> send(String id, String text, String? parent, String? effect,
       {api.Attachment? attachment,
       String? kind,
-      api.PartExtension? extension}) async {
+      api.PartExtension? extension,
+      List<Row> spans = const [],
+      int? selected}) async {
     final msg = await buildOutgoing(id, text, parent, effect,
-        attachment: attachment, kind: kind, extension: extension);
+        attachment: attachment,
+        kind: kind,
+        extension: extension,
+        spans: spans,
+        selected: selected);
     final normal = (msg.message as api.Message_Message).field0;
     final sender = msg.sender!,
         root = normal.replyGuid,
@@ -818,6 +1012,8 @@ class Account {
     final time = DateTime.now().millisecondsSinceEpoch;
     msg.sentTimestamp = time;
     history.saveMessage(uuid, id, sender, text, true, time, 'sending');
+    cloud.transaction(
+        () => history.saveParts(uuid, nativeRuns(uuid, normal.parts)));
     history.setEffect(uuid, effect);
     if (root != null) history.linkReply(uuid, root, part);
     try {

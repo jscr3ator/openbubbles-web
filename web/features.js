@@ -1,12 +1,13 @@
 "use strict";
 
-let onlineGifs = true;
+let onlineGifs = true, sharedKind = "photo";
 let editingPins = false,
   mediaKind,
   libraryPage = 0,
   searchTimer,
   libraryVersion = 0;
-const libraryURLs = new Set();
+const libraryURLs = new Set(), pendingTiles = new Set();
+let loadingTiles = 0, libraryController = new AbortController();
 function editPins(enabled) {
   editingPins = enabled;
   $("manage-pins").textContent = enabled ? "Done" : "Edit Pins";
@@ -53,9 +54,14 @@ function clearLibrary() {
   libraryVersion++;
   clearTimeout(searchTimer);
   libraryObserver.disconnect();
+  libraryController.abort();
+  libraryController = new AbortController();
+  pendingTiles.clear();
+  if (viewerItem && libraryURLs.has(viewerItem.url)) $("media-viewer").close();
   for (const url of libraryURLs) URL.revokeObjectURL(url);
   libraryURLs.clear();
   $("library-grid").replaceChildren();
+  releaseMedia(true);
 }
 function pickFile(accept, kind) {
   picker.value = "";
@@ -70,18 +76,23 @@ function runComposeAction(action) {
   else openLibrary(action);
 }
 $("emojis").onclick = () => openLibrary("emoji");
+$("shared-photos").onclick = () => openLibrary("shared");
 function openLibrary(kind) {
   if (!active) return;
   mediaKind = kind;
   libraryPage = 0;
   onlineGifs = true;
+  sharedKind = "photo";
+  $("shared-kinds").hidden = kind !== "shared";
   $("gif-sources").hidden = kind !== "gif";
   setGifSource();
-  $("library-title").textContent = { gif: "#images", sticker: "Stickers", photos: "Photos", emoji: "Emoji" }[
+  $("library-title").textContent = { gif: "#images", sticker: "Stickers", photos: "Photos", shared: "Shared Attachments", emoji: "Emoji", tapback: "Emoji Tapback" }[
     kind
   ];
   $("library-search").value = "";
-  $("library-import").hidden = kind === "emoji";
+  $("library-import").hidden = ["emoji", "tapback", "shared"].includes(kind);
+  $("library-file").hidden = kind !== "photos";
+  if (kind === "tapback") $("library-search").placeholder = "Search or paste an emoji";
   $("library-import").textContent =
     kind === "gif" ? "Choose GIF…" : kind === "sticker" ? "Import sticker…" : "Choose photo or video…";
   $("library-sheet").showModal();
@@ -108,12 +119,23 @@ $("gif-shared").onclick = () => {
   refreshLibrary();
   $("library-search").focus();
 };
+for (const button of $("shared-kinds").querySelectorAll("button")) {
+  button.onclick = () => {
+    if (button.dataset.kind === sharedKind) return;
+    sharedKind = button.dataset.kind;
+    refreshLibrary();
+  };
+}
 $("library-search").oninput = () => {
   clearTimeout(searchTimer);
   libraryVersion++;
   searchTimer = setTimeout(() => refreshLibrary(), mediaKind === "gif" && onlineGifs ? 500 : 160);
 };
 $("library-more").onclick = () => refreshLibrary(true);
+$("library-file").onclick = () => {
+  $("library-sheet").close();
+  pickFile("", null);
+};
 $("library-import").onclick = () => {
   $("library-sheet").close();
   pickFile(
@@ -149,16 +171,29 @@ async function refreshLibrary(append = false) {
   }
   const version = libraryVersion,
     kind = mediaKind;
+  const sharedList = kind === "shared" && sharedKind !== "photo";
+  grid.classList.toggle("shared-files", sharedList);
+  for (const option of $("shared-kinds").children)
+    option.setAttribute("aria-pressed", String(option.dataset.kind === sharedKind));
   $("library-notice").textContent = "";
   $("library-more").hidden = true;
-  if (!append && (kind === "emoji" || kind === "sticker")) {
-    for (const [icon, name] of emojiGroups.filter(
+  if (!append && ["emoji", "sticker", "tapback"].includes(kind)) {
+    const choices = emojiGroups.filter(
       ([icon, name]) => icon === term || name.includes(term.toLowerCase()),
-    )) {
+    );
+    if (kind === "tapback" && term.length <= 64 && (!graphemes || Array.from(graphemes.segment(term)).length === 1)
+        && /[\p{Extended_Pictographic}\p{Regional_Indicator}\u20E3]/u.test(term)
+        && !choices.some(([icon]) => icon === term)) {
+      choices.unshift([term, term]);
+    }
+    for (const [icon, name] of choices) {
       const button = element("button", "emoji-tile", icon);
       button.setAttribute("aria-label", name);
       button.onclick = () => {
-        if (kind === "sticker") emojiSticker(icon, name);
+        if (kind === "tapback") {
+          $("library-sheet").close();
+          reactWith(icon);
+        } else if (kind === "sticker") emojiSticker(icon, name);
         else {
           const draft = $("draft");
           draft.setRangeText(icon, draft.selectionStart, draft.selectionEnd, "end");
@@ -169,7 +204,7 @@ async function refreshLibrary(append = false) {
       };
       grid.append(button);
     }
-    if (kind === "emoji") return;
+    if (kind === "emoji" || kind === "tapback") return;
   }
   try {
     const online = kind === "gif" && onlineGifs;
@@ -177,15 +212,23 @@ async function refreshLibrary(append = false) {
       $("library-notice").textContent = "Search for an animated GIF.";
       return;
     }
-    const result = await request(
-      (online ? "api/gifs?" : "api/library?") +
-        new URLSearchParams({ kind: kind === "photos" ? "photo" : kind, q: term, offset: libraryPage }),
-    );
+    const query = new URLSearchParams({
+      kind: kind === "shared" ? sharedKind : kind === "photos" ? "photo" : kind, q: term, offset: libraryPage,
+    });
+    if (kind === "shared") query.set("chat", active.id);
+    const result = await request((online ? "api/gifs?" : "api/library?") + query);
     const rows = online ? result.rows : result;
     if (version !== libraryVersion || !$("library-sheet").open) return;
     libraryPage = online ? result.next : libraryPage + rows.length;
     $("library-more").hidden = online ? result.next == null : rows.length < 30;
     for (const file of rows) {
+      if (sharedList) {
+        const row = element("div", "shared-file");
+        row.append(attachmentElement(file, {id:active.id}, "gallery"));
+        if (file.time) row.append(element("small", "", dates.format(file.time)));
+        grid.append(row);
+        continue;
+      }
       const button = element("button", "library-item", file.name || "Attachment");
       button.title = file.name;
       if (file.source) {
@@ -202,7 +245,13 @@ async function refreshLibrary(append = false) {
         const chat = active;
         button.disabled = true;
         try {
-          const res = await attachmentResponse(file, false);
+          if (kind === "shared") {
+            const image = await libraryImage(button);
+            if (image && version === libraryVersion && $("library-sheet").open && active === chat)
+              openMedia({file, image, url: image.src});
+            return;
+          }
+          const res = await attachmentResponse(file, false, libraryController.signal);
           const blob = await res.blob();
           if (active !== chat || !$("library-sheet").open || version !== libraryVersion) return;
           const mimetype =
@@ -221,47 +270,72 @@ async function refreshLibrary(append = false) {
             kind === "sticker" ? "sticker" : null,
           );
         } catch (error) {
-          $("library-notice").textContent = error.message;
+          if (version === libraryVersion) $("library-notice").textContent = error.message;
         } finally {
           button.disabled = false;
         }
       };
       // Only fetch a thumbnail when its tile is near the scroll viewport.
-      libraryObserver.observe(button);
       tileFiles.set(button, { file, version });
+      const animated = /gif/i.test((file.mime || "") + file.name);
+      if (!animated || !matchMedia("(prefers-reduced-motion: reduce)").matches) libraryObserver.observe(button);
     }
-    if (!grid.childElementCount)
-      $("library-notice").textContent = term ? "No matching images." : "Your shared media will appear here.";
+    if (!grid.childElementCount) {
+      const type = kind === "shared" ? {photo:"photos",video:"videos",file:"files"}[sharedKind] : "images";
+      $("library-notice").textContent = term ? "No matching "+type+"." : kind === "shared" ? "No shared "+type+" in this conversation yet." : "Your shared media will appear here.";
+    }
   } catch (e) {
     if (version === libraryVersion) $("library-notice").textContent = e.message;
   }
 }
 const tileFiles = new WeakMap();
+function libraryImage(button) {
+  const item = tileFiles.get(button);
+  if (item.image) return item.image;
+  item.image = (async () => {
+    const blob = await (await attachmentResponse(item.file, true, libraryController.signal)).blob();
+    if (!button.isConnected || item.version !== libraryVersion || !$("library-sheet").open) return;
+    const url = URL.createObjectURL(blob);
+    libraryURLs.add(url);
+    const img = new Image();
+    img.alt = item.file.name || "Image attachment";
+    img.src = url;
+    try {
+      await img.decode();
+    } catch {
+      libraryURLs.delete(url);
+      URL.revokeObjectURL(url);
+      throw Error("Image preview unavailable.");
+    }
+    if (!button.isConnected || item.version !== libraryVersion || !$("library-sheet").open) return;
+    button.replaceChildren(img);
+    return img;
+  })().catch(error => { item.image = null; throw error; });
+  return item.image;
+}
 const libraryObserver = new IntersectionObserver(
   (entries) => {
     for (const { target, isIntersecting } of entries) {
-      if (!target.isConnected) {
-        libraryObserver.unobserve(target);
-        continue;
-      }
-      if (!isIntersecting) continue;
-      libraryObserver.unobserve(target);
-      const item = tileFiles.get(target);
-      if (!item) continue;
-      (async () => {
-        const blob = await (await attachmentResponse(item.file, true)).blob();
-        if (!target.isConnected || item.version !== libraryVersion || !$("library-sheet").open) return;
-        const url = URL.createObjectURL(blob);
-        libraryURLs.add(url);
-        const img = new Image();
-        img.alt = item.file.name;
-        img.src = url;
-        target.replaceChildren(img);
-      })().catch(() => {});
+      if (target.isConnected && isIntersecting) pendingTiles.add(target);
+      else pendingTiles.delete(target);
     }
+    loadVisibleTiles();
   },
-  { root: $("library-sheet"), rootMargin: "40px" },
+  { root: $("library-grid"), rootMargin: "40px" },
 );
+function loadVisibleTiles() {
+  while (loadingTiles < 3 && pendingTiles.size) {
+    const tile = pendingTiles.values().next().value;
+    pendingTiles.delete(tile);
+    libraryObserver.unobserve(tile);
+    if (!tile.isConnected || tileFiles.get(tile)?.version !== libraryVersion) continue;
+    loadingTiles++;
+    libraryImage(tile).catch(() => {}).finally(() => {
+      loadingTiles--;
+      loadVisibleTiles();
+    });
+  }
+}
 let recorder = null,
   voiceStream = null,
   voiceFile = null,
@@ -358,11 +432,11 @@ $("voice-use").onclick = () => {
 let actionRow,
   actionChat,
   actionPending = false,
-  threadRoot,
+  threadRoot,threadPart,threadVersion=0,threadTarget,
   threadChat,
-  threadOffset;
-function decorateMessage(row, li, bubble) {
-  messageEffect(row, li, bubble);
+  threadPages = 1, threadSnapshot = "";
+function decorateMessage(row, li, bubble, openingUnread) {
+  messageEffect(row, li, bubble, openingUnread);
   if (row.withdrawn) {
     bubble.classList.add("withdrawn");
     return;
@@ -373,6 +447,10 @@ function decorateMessage(row, li, bubble) {
   li.querySelector(".bubble-line").append(more);
   bubble.oncontextmenu = (e) => {
     e.preventDefault();
+    openMessageActions(row);
+  };
+  bubble.ondblclick = event => {
+    if (event.target.closest("button, audio, video, a") || bubble.inert) return;
     openMessageActions(row);
   };
   if (row.reactions?.length) {
@@ -406,17 +484,23 @@ function openMessageActions(row) {
   $("action-text").textContent = effectFor(row.effect)?.name === "Invisible Ink" ? "Invisible ink" : row.text;
   $("action-error").textContent = "";
   $("edit-fields").hidden = true;
+  const mine = row.reactions?.find(r => cleanHandles().includes(r.sender));
+  const icons = new Set(["❤️", "👍", "👎", "😂", "‼️", "❓"]);
+  if (mine?.icon) icons.add(mine.icon);
   $("tapbacks").replaceChildren(
-    ...["❤️", "👍", "👎", "😂", "‼️", "❓"].map((icon) => {
-      const me = cleanHandles(),
-        on = row.reactions?.some((r) => me.includes(r.sender) && r.icon === icon);
+    ...Array.from(icons, (icon) => {
+      const on = mine?.icon === icon;
       const b = element("button", "", icon);
       b.setAttribute("aria-pressed", String(!!on));
       b.setAttribute("aria-label", (on ? "Remove " : "Add ") + icon);
-      b.onclick = () => submitAction({ action: "react", icon, enabled: !on });
+      b.onclick = () => reactWith(icon);
       return b;
     }),
   );
+  const moreEmoji = element("button", "more-emoji", "+");
+  moreEmoji.setAttribute("aria-label", "Choose emoji Tapback");
+  moreEmoji.onclick = () => openLibrary("tapback");
+  $("tapbacks").append(moreEmoji);
   const actions = $("message-actions");
   actions.replaceChildren();
   function add(name, fn) {
@@ -430,6 +514,17 @@ function openMessageActions(row) {
     $("message-sheet").close();
     $("draft").focus();
   });
+  if (row.text && (!row.files?.length || row.runs?.some(run => run.text)) &&
+      (effectFor(row.effect)?.name !== "Invisible Ink" || revealedInk.has(inkKey(row)))) {
+    add("Copy", async () => {
+      try {
+        await navigator.clipboard.writeText(row.text);
+        $("message-sheet").close();
+      } catch {
+        $("action-error").textContent = "Clipboard unavailable. Select the message text to copy it.";
+      }
+    });
+  }
   if (row.parent || row.replyCount)
     add("View thread", () => {
       $("message-sheet").close();
@@ -453,6 +548,10 @@ function openMessageActions(row) {
 function cleanHandles() {
   return session?.handles || [];
 }
+function reactWith(icon) {
+  const on = actionRow.reactions?.some(r => cleanHandles().includes(r.sender) && r.icon === icon);
+  submitAction({ action: "react", icon, enabled: !on });
+}
 async function submitAction(data) {
   if (actionPending || active !== actionChat) return;
   actionPending = true;
@@ -460,7 +559,7 @@ async function submitAction(data) {
   try {
     await request("api/action?" + new URLSearchParams({ chat: chat.id }), {
       method: "POST",
-      body: JSON.stringify({ id: actionRow.id, ...data }),
+      body: JSON.stringify({ id: actionRow.id, part:actionRow.part, ...data }),
     });
     $("message-sheet").close();
     if (active === chat) await loadHistory();
@@ -470,57 +569,108 @@ async function submitAction(data) {
     actionPending = false;
   }
 }
-$("edit-save").onclick = () => submitAction({ action: "edit", text: $("edit-body").value });
+$("edit-save").onclick = () => {
+  const text=$("edit-body").value;
+  const spans=rebaseSpans(actionRow.text,text,spansForRuns(actionRow.runs || []));
+  submitAction({ action:"edit",text,spans:spans.length?spans:undefined });
+};
 async function openThread(row) {
   threadRoot = row.parent || row.id;
+  threadPart = row.parent
+    ? row.replyPart == null
+      ? undefined
+      : Number(row.replyPart.split(":")[0])
+    : row.part;
+  threadVersion++;
+  threadTarget = null;
   threadChat = active;
-  threadOffset = 0;
+  threadPages = 1;
+  threadSnapshot = "";
   $("thread-reply").disabled = true;
   $("thread-rows").replaceChildren();
+  $("thread-error").hidden = $("thread-retry").hidden = true;
   $("thread-more").hidden = true;
   $("thread-sheet").showModal();
-  await moreReplies();
+  await refreshReplies();
 }
-async function moreReplies() {
-  const root = threadRoot,
-    chat = threadChat,
-    button = $("thread-more");
+async function refreshReplies() {
+  if (!$("thread-sheet").open) return;
+  const root = threadRoot, chat = threadChat, version = ++threadVersion;
+  const rows = [], button = $("thread-more"), pane = $("thread-rows");
   button.disabled = true;
   try {
-    const rows = await request(
-      "api/thread?" + new URLSearchParams({ chat: chat.id, root, offset: threadOffset }),
-    );
-    if (root !== threadRoot || chat !== active || !$("thread-sheet").open) return;
-    for (const row of rows) {
-      const li = element("li", row.mine ? "mine" : "");
-      li.dataset.messageId = row.id;
-      li.append(
-        element("small", "", row.mine ? "You" : clean(row.sender)),
-        element(
-          "div",
-          "bubble",
-          effectFor(row.effect)?.name === "Invisible Ink" ? "Invisible ink" : row.text,
-        ),
-      );
-      $("thread-rows").append(li);
+    let hasMore = false;
+    for (let page = 0; page < threadPages; page++) {
+      const batch = await request("api/thread?" + new URLSearchParams({
+        chat: chat.id, root, offset: page * pageSize,
+        ...(threadPart != null && { part: threadPart }),
+      }));
+      if (version !== threadVersion || chat !== active || !$("thread-sheet").open) return;
+      rows.push(...batch);
+      hasMore = batch.length === pageSize;
+      if (!hasMore) break;
     }
-    threadOffset += rows.length;
-    $("thread-reply").disabled = !threadOffset;
-    button.hidden = rows.length < 50;
-    if (!threadOffset) $("thread-rows").append(element("li", "empty", "Original message unavailable."));
+    button.hidden = !hasMore;
+    $("thread-error").hidden = $("thread-retry").hidden = true;
+    const snapshot = JSON.stringify(rows);
+    if (snapshot === threadSnapshot) return;
+    threadSnapshot = snapshot;
+    const follow = !pane.childElementCount || pane.scrollTop + pane.clientHeight >= pane.scrollHeight - 16;
+    const position = pane.scrollTop, fragment = document.createDocumentFragment();
+    const focused = document.activeElement;
+    const focusedRow = focused?.closest("#thread-rows li");
+    const focusIndex = focusedRow ? [...focusedRow.querySelectorAll("button,video,audio")].indexOf(focused) : -1;
+    threadTarget = null;
+    for (const message of rows) {
+      for (const row of expandParts(message)) {
+        if (row.id === root && threadPart != null && row.part != null && row.part !== threadPart) continue;
+        const li = element("li", row.mine ? "mine" : ""),
+          bubble = element("div", "bubble");
+        renderBody(bubble, row, true);
+        li.dataset.messageId = row.id;
+        if (row.part != null) li.dataset.part = row.part;
+        const line = element("div", "bubble-line");
+        line.append(bubble);
+        li.append(element("small", "", row.mine ? "You" : clean(row.display_sender || row.sender)), line);
+        messageEffect(row, li, bubble, false, $("thread-sheet"));
+        fragment.append(li);
+        threadTarget ??= row;
+      }
+    }
+    $("thread-reply").disabled = !threadTarget;
+    if (!rows.length) fragment.append(element("li", "empty", "Original message unavailable."));
+    pane.replaceChildren(fragment);
+    releaseMedia(true);
+    if (focusIndex >= 0) {
+      const restored = [...pane.children].find(li => li.dataset.messageId === focusedRow.dataset.messageId && li.dataset.part === focusedRow.dataset.part);
+      restored?.querySelectorAll("button,video,audio")[focusIndex]?.focus({preventScroll:true});
+    }
+    pane.scrollTop = follow ? pane.scrollHeight : position;
   } catch (e) {
-    status(e.message);
+    if (version === threadVersion && $("thread-sheet").open) {
+      $("thread-error").textContent = e.message;
+      $("thread-error").hidden = $("thread-retry").hidden = false;
+    }
   } finally {
-    button.disabled = false;
+    if (version === threadVersion) button.disabled = false;
   }
 }
-$("thread-more").onclick = moreReplies;
+$("thread-retry").onclick = refreshReplies;
+$("thread-more").onclick = () => {
+  threadPages++;
+  refreshReplies();
+};
+$("thread-sheet").onclose = () => {
+  if ($("thread-sheet").open) return;
+  threadVersion++;
+  threadTarget = null;
+  threadSnapshot = "";
+  $("thread-rows").replaceChildren();
+  releaseMedia(true);
+};
 $("thread-reply").onclick = () => {
-  if (!active || !threadRoot) return;
-  replyTargets.set(active.id, {
-    id: $("thread-rows").firstElementChild.dataset.messageId,
-    text: $("thread-rows").querySelector(".bubble")?.textContent || "Earlier message",
-  });
+  if (!active || !threadTarget) return;
+  replyTargets.set(active.id, threadTarget);
   renderReply();
   $("thread-sheet").close();
   $("draft").focus();
@@ -534,6 +684,7 @@ function resetFeatures() {
   clearLibrary();
   disposeVoice();
   stopEffects();
+  draftFormats.clear();threadTarget=null;threadVersion++;
   draftEffects.clear();
   playedEffects.clear();
   revealedInk.clear();
@@ -645,3 +796,61 @@ $("video-call").onclick = () => {
   renderCall();
   $("call-sheet").showModal();
 };
+
+let archiveVersion = 0, archiveTimer, archiveOffset = 0;
+const archiveSheet = $("unmatched-sheet");
+const archiveDate = new Intl.DateTimeFormat(undefined, {dateStyle:"medium",timeStyle:"short"});
+$("unmatched-open").onclick = () => {
+  archiveSheet.showModal();
+  loadUnmatched(0);
+};
+$("unmatched-search").oninput = () => {
+  clearTimeout(archiveTimer);
+  archiveVersion++;
+  archiveTimer = setTimeout(() => loadUnmatched(0), 200);
+};
+$("unmatched-newer").onclick = () => loadUnmatched(Math.max(0,archiveOffset-pageSize));
+$("unmatched-older").onclick = () => loadUnmatched(archiveOffset+pageSize);
+archiveSheet.onclose = () => {
+  clearTimeout(archiveTimer);
+  archiveVersion++;
+  $("unmatched-search").value = "";
+  $("unmatched-rows").replaceChildren();
+  releaseMedia(true);
+};
+async function loadUnmatched(offset) {
+  const version = ++archiveVersion, pane = $("unmatched-rows");
+  const q = $("unmatched-search").value.trim();
+  $("unmatched-status").textContent = "Loading…";
+  try {
+    const rows = await request("api/unmatched?" + new URLSearchParams({q,offset}));
+    if (version !== archiveVersion || !archiveSheet.open) return;
+    archiveOffset = offset;
+    const list = document.createDocumentFragment();
+    for (const row of rows) {
+      const item = element("li","archive-entry");
+      const header = element("header");
+      header.append(element("strong","",row.mine ? "You" : clean(row.sender) || "Unknown sender"),
+        element("time","",archiveDate.format(row.time)));
+      item.append(header);
+      const showContent = () => {
+        if (row.text || !row.files.length) item.append(element("p","",row.text || "Message event"));
+        for (const file of row.files) item.append(attachmentElement(file,row,"archive"));
+      };
+      if (effectFor(row.effect)?.name === "Invisible Ink") {
+        const reveal = element("button","link","Reveal invisible ink");
+        reveal.onclick = () => { reveal.remove(); showContent(); };
+        item.append(reveal);
+      } else showContent();
+      list.append(item);
+    }
+    pane.replaceChildren(list);
+    releaseMedia(true);
+    pane.scrollTop = 0;
+    $("unmatched-newer").hidden = !offset;
+    $("unmatched-older").hidden = rows.length < pageSize;
+    $("unmatched-status").textContent = rows.length ? "" : "No matching messages.";
+  } catch (error) {
+    if (archiveSheet.open && version === archiveVersion) $("unmatched-status").textContent = error.message;
+  }
+}

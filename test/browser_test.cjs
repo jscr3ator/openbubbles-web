@@ -6,7 +6,7 @@ const path = require("node:path");
 
 async function check(browser, mobile) {
   const page = await browser.newPage({
-    viewport: mobile ? { width: 390, height: 844 } : { width: 980, height: 680 },
+    viewport: mobile ? { width: 390, height: 844 } : { width: 760, height: 555 },
     colorScheme: mobile ? "dark" : "light",
     isMobile: mobile,
     hasTouch: mobile,
@@ -25,6 +25,7 @@ async function check(browser, mobile) {
     "Eden Frost",
     "Lauren Ulrick",
     "Justin Bell",
+    "Jordan Park",
   ];
   const now = Date.now(),
     chats = people.map((name, i) => ({
@@ -33,7 +34,8 @@ async function check(browser, mobile) {
       members: [name],
       memberNames: [name],
       pinned: i < 5,
-      preview: "See you tomorrow",
+      portraitChoice: ["curly-hair", "beard", "red-hair", null, "unicorn", "astronaut", "silver-hair", "crown"][i],
+      preview: ["Thanks! I can be there by 9:00.", "I'd love to hear how it went. Call me when you have a chance.", "See you at the park!"][i-6] || "See you tomorrow",
       time: now - 60000 * i,
     }));
   const ink = "com.apple.MobileSMS.expressivesend.invisibleink",
@@ -60,13 +62,22 @@ async function check(browser, mobile) {
     callActions = [],
     files = [],
     failSend = false;
+  let waitingForChange, revision = 1, replies = [];
+  let rechecks = 0;
+  const syncState = {phase:"complete", unmatched:2, last:new Date(now).toISOString(), library:{conversations:9,messages:124,attachments:12},devices:[]};
   await page.route("**/*", async (route) => {
     const req = route.request(),
       url = new URL(req.url());
     assert.equal(url.origin, "https://obweb.test");
     if (!url.pathname.startsWith("/api/")) {
       const name = url.pathname.slice(1) || "index.html";
-      const types = { ".html": "text/html", ".css": "text/css", ".js": "text/javascript" };
+      const types = {
+        ".html": "text/html",
+        ".css": "text/css",
+        ".js": "text/javascript",
+        ".png": "image/png",
+        ".woff2": "font/woff2",
+      };
       if (!types[path.extname(name)]) return route.fulfill({ status: 404 });
       return route.fulfill({
         contentType: types[path.extname(name)],
@@ -78,17 +89,68 @@ async function check(browser, mobile) {
     let result;
     switch (url.pathname) {
       case "/api/session":
-        result = { stage: "ready", handles: ["me"], sync: { phase: "idle", devices: [] } };
+        result = { stage: "ready", handles: ["me"], sync: syncState };
+        break;
+      case "/api/sync":
+        assert.deepEqual(req.postDataJSON(), {recheck:true});
+        rechecks++;
+        result = syncState;
         break;
       case "/api/chats":
         result = chats;
+        break;
+      case "/api/search":
+        result = {
+          chats: [],
+          messages: [{ id: "archived", chat_id: "c6", time: now - 86400000, preview: "the blue umbrella" }],
+          threads: { c6: chats[6] },
+          more: false,
+        };
+        break;
+      case "/api/unmatched":
+        result = [
+          {id:"lost",sender:"Ren",text:"Found this",time:now,files:[]},
+          {id:"hidden",mine:true,text:"Hidden message",effect:ink,time:now,files:[]}
+        ].filter(row => row.text.includes(url.searchParams.get("q")));
+        break;
+      case "/api/contact-name": {
+        const {address,name} = req.postDataJSON();
+        assert.equal(address,chat.members[0]);
+        chat.localNames = [name];
+        chat.name = chat.memberNames[0] = name || chat.members[0];
+        result = {saved:true};
+        break;
+      }
+      case "/api/locate":
+        assert.equal(url.searchParams.get("id"), "archived");
+        result = { offset: 50 };
         break;
       case "/api/pin":
         chat.pinned = req.postDataJSON().pinned;
         result = { pinned: chat.pinned };
         break;
+      case "/api/move-pin": {
+        chats.splice(chats.indexOf(chat), 1);
+        const index = chats.findIndex(item => item.id === req.postDataJSON().before);
+        assert(index >= 0);
+        chats.splice(index, 0, chat);
+        result = { moved: true };
+        break;
+      }
       case "/api/messages":
-        if (req.method() === "GET") result = messages;
+        if (req.method() === "GET")
+          result =
+            url.searchParams.get("offset") === "50"
+              ? [
+                  {
+                    id: "archived",
+                    text: "the blue umbrella",
+                    mine: false,
+                    sender: "Lauren",
+                    time: now - 86400000,
+                  },
+                ]
+              : messages;
         else if (failSend) return route.fulfill({ status: 503, json: { error: "Test send unavailable" } });
         else {
           sends.push(req.postDataJSON());
@@ -100,11 +162,18 @@ async function check(browser, mobile) {
         result = { queued: true };
         break;
       case "/api/changes":
-        if (url.searchParams.has("since")) return;
-        result = { revision: 1 };
+        if (Number(url.searchParams.get("since")) === revision) {
+          waitingForChange = route;
+          return;
+        }
+        result = { revision };
         break;
       case "/api/thread":
-        result = [messages[2], messages[0]];
+        result = [messages[2], messages[0], ...replies];
+        break;
+      case "/api/group-name":
+        chat.name = chat.group_name = req.postDataJSON().name;
+        result = {group_name:chat.group_name};
         break;
       case "/api/action":
         actions.push(req.postDataJSON());
@@ -140,7 +209,16 @@ async function check(browser, mobile) {
           next: null,
         };
         break;
+      case "/api/attachment":
       case "/api/gif":
+      case "/api/portrait":
+        if (req.method() === "POST") {
+          const choice =
+            req.headers()["content-type"] === "image/jpeg" ? "uploaded-photo" : req.postDataJSON().choice;
+          chat.portraitChoice = choice === "automatic" ? null : choice;
+          result = { portraitChoice: chat.portraitChoice };
+          break;
+        }
         return route.fulfill({
           contentType: "image/gif",
           body: Buffer.from("R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==", "base64"),
@@ -149,7 +227,11 @@ async function check(browser, mobile) {
         result = { ok: true };
         break;
       case "/api/library":
-        result = [];
+        result = url.searchParams.get("chat") === "c0" ? ({
+          photo:[{record:"local-image", name:"Shared.gif", mime:"image/gif"}],
+          video:[{record:"clip", name:"Clip.mov", mime:"video/quicktime", time:now}],
+          file:[{record:"notes", name:"Notes.pdf", mime:"application/pdf", time:now}]
+        })[url.searchParams.get("kind")] || [] : [];
         break;
       default:
         throw Error("Unexpected API " + url.pathname);
@@ -160,11 +242,41 @@ async function check(browser, mobile) {
   const at = (id) => page.locator("#" + id);
   await at("key").fill("fixture");
   await at("pair-form").getByRole("button").click();
+  await at("settings-button").click();
+  await at("sync-library").getByText(/124 messages/).waitFor();
+  await at("unmatched-open").click();
+  await at("unmatched-rows").getByText("Found this").waitFor();
+  assert.equal(await at("unmatched-rows").getByText("Hidden message").count(),0);
+  await at("unmatched-rows").getByRole("button",{name:"Reveal invisible ink"}).click();
+  await at("unmatched-rows").getByText("Hidden message").waitFor();
+  await at("unmatched-search").fill("Found");
+  await at("unmatched-rows").getByText("Hidden message").waitFor({state:"detached"});
+  await at("unmatched-sheet").getByRole("button",{name:"Close unmatched messages"}).click();
+  await Promise.all([page.waitForResponse(res => res.url().endsWith("/api/sync")), at("sync-recheck").click()]);
+  assert.equal(rechecks,1);
+  await at("settings").getByRole("button",{name:"Close settings"}).click();
   await at("manage-pins").click();
   await page.getByRole("button", { name: "Pin Eden Frost", exact: true }).click();
   await page.getByRole("button", { name: "Unpin Eden Frost", exact: true }).waitFor();
   await at("manage-pins").click();
   assert.equal(await page.locator(".pinned-chats .chat").count(), 6);
+  await page.waitForFunction(() => {
+    const portraits = [...document.querySelectorAll(".pinned .avatar > img")];
+    return portraits.length === 6 && portraits.every((img) => img.naturalWidth > 0);
+  });
+  if (!mobile) {
+    const temporary = page.locator('.chat[data-chat="c6"]');
+    await temporary.dragTo(page.locator(".pinned-chats"));
+    await page.locator('.pinned-chats .chat[data-chat="c6"]').waitFor();
+    await temporary.click({button:"right"});
+    await at("pin-menu-action").click();
+    await page.locator('.chat:not(.pinned)[data-chat="c6"]').waitFor();
+    const second = page.locator('.pinned-chats .chat[data-chat="c1"]');
+    await second.press("Alt+ArrowLeft");
+    await page.locator('.pinned-chats .chat:first-child[data-chat="c1"]').waitFor();
+    await second.press("Alt+ArrowRight");
+    await page.locator('.pinned-chats .chat:first-child[data-chat="c0"]').waitFor();
+  }
   await page.getByRole("button", { name: "Armando Gray", exact: true }).click();
   const row = (id) => page.locator('#messages [data-message-id="' + id + '"]');
   await row("ink").getByRole("button", { name: "Reveal message", exact: true }).click();
@@ -172,6 +284,21 @@ async function check(browser, mobile) {
   await row("dog").getByRole("button", { name: "1 Reply" }).click();
   await at("thread-rows").locator("li").nth(1).waitFor();
   assert.equal(await at("thread-rows").locator("li").count(), 2);
+  assert(waitingForChange);
+  const puppy = {record:"puppy", name:"Puppy.gif", mime:"image/gif"};
+  replies.push({id:"next-reply", text:"What breed?", parent:"dog", time:now, sender:"Lauren", effect:confetti, files:[puppy]});
+  messages[2].files = [puppy];
+  await waitingForChange.fulfill({json:{revision:++revision}});
+  await at("thread-rows").getByText("What breed?", {exact:false}).last().waitFor();
+  await at("thread-rows").getByRole("button",{name:"Replay Confetti"}).click();
+  if (!mobile) await at("thread-sheet").locator(".screen-effect").waitFor();
+  const attachment = at("thread-rows").locator('[data-message-id="next-reply"] [data-record="puppy"]');
+  if (mobile) await attachment.click();
+  await attachment.getByRole("img", {name:"Puppy.gif"}).waitFor();
+  await attachment.click();
+  await at("media-viewer").getByRole("button", {name:"Close image"}).click();
+  assert.equal(await row("dog").locator('[data-record="puppy"]').count(), 1);
+  delete messages[2].files;
   await at("thread-reply").click();
   assert.equal(await at("reply-preview").textContent(), "I got a new dog");
   await at("draft").fill("Celebrate");
@@ -196,6 +323,14 @@ async function check(browser, mobile) {
         await at("effect-stage").locator("canvas").count(),
         tab === "screen-tab" && !mobile ? 1 : 0,
       );
+      if (tab === "screen-tab" && !mobile) {
+        await page.waitForFunction(() => {
+          const canvas = document.querySelector("#effect-stage canvas");
+          if (!canvas) return false;
+          const rgba = canvas.getContext("2d").getImageData(0, 0, canvas.width, canvas.height).data;
+          return rgba.some((value, index) => index % 4 === 3 && value > 40);
+        }, undefined, {timeout:2400});
+      }
     }
   }
   await at("effect-options").getByText("Confetti", { exact: true }).click();
@@ -245,7 +380,9 @@ async function check(browser, mobile) {
     .waitFor();
   await at("file-sheet").getByRole("button", { name: "Cancel" }).click();
   await at("attach").click();
-  assert.equal(await at("attach-menu").getByRole("menuitem").count(), 6);
+  assert.equal(await at("attach-menu").getByRole("menuitem").count(), mobile ? 6 : 4);
+  await page.evaluate(() => document.fonts.ready);
+  assert(await page.evaluate(() => [...document.fonts].some(f => f.family.includes("Inbox Inter") && f.status === "loaded")));
   if (process.env.OBWEB_SCREENSHOTS)
     await page.locator("#status").waitFor({ state: "hidden", timeout: 10000 });
   if (process.env.OBWEB_SCREENSHOTS)
@@ -280,6 +417,177 @@ async function check(browser, mobile) {
   await at("library-grid").getByRole("button", { name: "blue heart" }).click();
   assert.equal(await at("draft").inputValue(), "💙");
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+  assert.deepEqual(errors, []);
+  await at("draft").fill("Go 🎉 now");
+  await at("draft").evaluate((d) => d.setSelectionRange(3, 5));
+  await at("send").dispatchEvent("contextmenu");
+  await at("text-tab").click();
+  const styles = at("effect-options").getByRole("button");
+  assert.equal(await styles.count(), 12);
+  for (const label of ["Big", "Small", "Shake", "Nod", "Explode", "Ripple", "Bloom", "Jitter"]) {
+    await styles.filter({ hasText: new RegExp("^" + label + "$") }).click();
+    const sample = at("effect-sample").locator(".text-" + label.toLowerCase());
+    assert.equal(await sample.textContent(), "🎉");
+    assert.equal(
+      await sample.evaluate((s) => getComputedStyle(s).animationName),
+      mobile ? "none" : "word-" + label.toLowerCase(),
+    );
+  }
+  await at("effect-apply").click();
+  await at("format-preview").locator(".text-jitter").waitFor();
+  await at("draft").evaluate((draft) => draft.setSelectionRange(draft.value.length, draft.value.length));
+  await page.keyboard.insertText("!");
+  assert.equal(await at("draft").inputValue(), "Go 🎉 now!");
+  await at("send").click();
+  await at("format-bar").waitFor({ state: "hidden" });
+  assert.deepEqual(sends.at(-1), { text: "Go 🎉 now!", spans: [{ start: 3, end: 5, styles: ["jitter"] }] });
+  await at("draft").fill("Happy birthday!!!");
+  await at("change-effect").getByText("Balloons").waitFor();
+  await at("change-effect").click();
+  await at("effect-send").click();
+  await at("chosen-effect").waitFor({state:"hidden"});
+  assert.deepEqual(sends.at(-1), {text:"Happy birthday!!!", effect:"com.apple.messages.effect.CKHappyBirthdayEffect"});
+  await at("draft").fill("Pew Pew!");
+  await at("change-effect").getByText("Lasers").waitFor();
+  await at("remove-effect").click();
+  await at("send").click();
+  await at("send").waitFor({state:"hidden"});
+  assert.deepEqual(sends.at(-1), {text:"Pew Pew!"});
+  await at("draft").fill("Congratulations on the show!");
+  assert(await at("chosen-effect").isHidden());
+  await at("draft").fill("");
+  await at("attach").click();
+  await at("attach-menu").getByRole("menuitem", {name:"Photos",exact:true}).click();
+  const chooser = page.waitForEvent("filechooser");
+  await at("library-file").click();
+  await (await chooser).setFiles({name:"note.txt",mimeType:"text/plain",buffer:Buffer.from("photo gallery file picker")});
+  await at("file-sheet").getByText(/note.txt/).waitFor();
+  await at("file-sheet").getByRole("button", {name:"Cancel"}).click();
+  const composite = {
+    id: "composite",
+    text: "One wave",
+    sender: "Ariel",
+    time: now - 180000,
+    parts: [
+      { part: 0, runs: [{ text: "One" }] },
+      { part: 12, runs: [{ text: "wave", styles: ["ripple"] }] },
+    ],
+  };
+  messages.push(composite,{id:"emoji-only",sender:"Ariel",time:now-200000,text:"👩🏽‍💻 💙"});
+  Object.assign(chats[3], {
+    members: ["band1@example.com", "band2@example.com"],
+    memberNames: ["Alex", "Remy"],
+    groupPhoto: "fixture-group",
+  });
+  for (const chat of chats) chat.pinned = false;
+  await page.reload();
+  await at("key").fill("fixture");
+  await at("pair-form").getByRole("button").click();
+  const firstRow = page.locator('.chat[data-chat="c0"]');
+  await firstRow.press("Shift+F10");
+  await at("pin-menu-action").getByText("Pin conversation").click();
+  await page.locator('.pinned-chats .chat[data-chat="c0"]').waitFor();
+  await firstRow.dispatchEvent("contextmenu");
+  await at("pin-menu-action").getByText("Unpin conversation").click();
+  await page.getByRole("button", { name: "Add a pin", exact: true }).click();
+  await page.locator('.chat[data-chat="c3"] .avatar > img').waitFor();
+  await page.getByRole("button", { name: "Pin Ariel Lane", exact: true }).click();
+  await page.getByRole("button", { name: "Unpin Ariel Lane", exact: true }).waitFor();
+  await at("manage-pins").click();
+  await page.getByRole("button", { name: "Ariel Lane", exact: true }).click();
+  const part = row("composite").and(page.locator('[data-part="12"]'));
+  await part.waitFor();
+  await row("emoji-only").locator(".emoji-only").waitFor();
+  const gesture = {pointerId:3,pointerType:"touch",isPrimary:true,clientY:50};
+  const line = part.locator(".bubble-line");
+  await line.dispatchEvent("pointerdown",{...gesture,clientX:170});
+  await line.dispatchEvent("pointermove",{...gesture,clientX:70});
+  await part.locator(".message-time").waitFor();
+  await line.dispatchEvent("pointerup",{...gesture,clientX:70});
+  await part.locator(".message-time").waitFor({state:"hidden"});
+  const letters = part.locator(".effect-letter");
+  assert.equal(await letters.count(), 4);
+  await part.getByRole("button", { name: "Replay text effect", exact: true }).click();
+  assert.equal(
+    await letters.first().evaluate((el) => getComputedStyle(el).animationName),
+    mobile ? "none" : "word-wave",
+  );
+  await part.locator(".bubble").dblclick();
+  await at("message-actions").getByRole("button",{name:"Copy"}).waitFor();
+  await at("tapbacks").getByRole("button", { name: "Add 👍" }).click();
+  await at("message-sheet").waitFor({ state: "hidden" });
+  assert.deepEqual(actions.at(-1), { id: "composite", part: 12, action: "react", icon: "👍", enabled: true });
+  await part.locator(".bubble").dispatchEvent("contextmenu");
+  await at("tapbacks").getByRole("button", { name: "Choose emoji Tapback" }).click();
+  await at("library-search").fill("👩🏽‍💻");
+  await at("library-grid").getByRole("button", { name: "👩🏽‍💻", exact: true }).click();
+  await at("message-sheet").waitFor({ state: "hidden" });
+  assert.deepEqual(actions.at(-1), { id: "composite", part: 12, action: "react", icon: "👩🏽‍💻", enabled: true });
+  await part.locator(".bubble").dispatchEvent("contextmenu");
+  await at("message-actions").getByRole("button", { name: "Reply", exact: true }).click();
+  assert.equal(await at("reply-preview").textContent(), "wave");
+  await at("draft").fill("Reply to wave");
+  await at("send").click();
+  await at("reply-bar").waitFor({ state: "hidden" });
+  assert.deepEqual(sends.at(-1), { text: "Reply to wave", parent: "composite", part: 12 });
+  await at("info").click();
+  await at("members").getByRole("button",{name:/Edit name/}).click();
+  await at("contact-name").fill("Avery");
+  await at("contact-save").click();
+  await at("detail-name").getByText("Avery").waitFor();
+  await at("members").getByRole("button",{name:"Edit name for Avery"}).click();
+  await at("contact-name").clear();
+  await at("contact-save").click();
+  await at("detail-name").getByText("Ariel Lane").waitFor();
+  await at("shared-photos").click();
+  await at("library-grid").getByRole("button", {name:"Shared.gif"}).click();
+  await at("media-viewer").waitFor();
+  assert.equal(await at("media-title").textContent(), "Shared.gif");
+  assert(await at("media-large").evaluate(img => img.naturalWidth > 0));
+  await at("media-viewer").getByRole("button", {name:"Close image"}).click();
+  await at("shared-kinds").getByRole("button", {name:"Videos"}).click();
+  await at("library-grid").getByRole("button", {name:"Play video"}).waitFor();
+  await at("shared-kinds").getByRole("button", {name:"Files"}).click();
+  const download = page.waitForEvent("download");
+  await at("library-grid").getByRole("button", {name:"Notes.pdf"}).click();
+  assert.equal((await download).suggestedFilename(), "Notes.pdf");
+  await at("library-sheet").getByRole("button", {name:"Close library"}).click();
+  await at("edit-portrait").click();
+  await page.waitForFunction(() => {
+    const images = [...document.querySelectorAll("#portrait-grid img")];
+    return images.length === 15 && images.every(img => img.naturalWidth > 0);
+  });
+  await at("portrait-grid").getByRole("button", { name: "Unicorn", exact: true }).click();
+  await at("portrait-sheet").waitFor({ state: "hidden" });
+  assert.match(await at("detail-avatar").locator("img").getAttribute("src"), /portraits\/unicorn.png/);
+  await at("edit-portrait").click();
+  await at("portrait-file").setInputFiles(path.join(__dirname, "../web/portraits/fox.png"));
+  await at("portrait-sheet").waitFor({ state: "hidden" });
+  assert.equal(chats[0].portraitChoice, "uploaded-photo");
+  await page.waitForFunction(() => {
+    const img = document.querySelector("#detail-avatar > img");
+    return img?.src.startsWith("blob:") && img.naturalWidth > 0 && !img.parentNode.classList.contains("illustrated");
+  });
+  await at("details").getByRole("button", { name: "Close details" }).click();
+  if (mobile) await at("back").click();
+  await at("search").fill("umbrella");
+  await at("chats").locator("mark").getByText("umbrella").click();
+  await row("archived").and(page.locator(".highlight")).waitFor();
+  assert.equal(await at("title").textContent(), "Lauren Ulrick");
+  await at("latest").click();
+  await row("dog").waitFor();
+  if (mobile) await at("back").click();
+  await at("search").press("Escape");
+  await at("chats").locator(".pinned-chats").waitFor();
+  await page.locator('.chat[data-chat="c3"]').click();
+  await at("info").click();
+  await at("rename-group").click();
+  await at("group-name").fill("Weekend band");
+  await at("save-group-name").click();
+  await at("detail-name").getByText("Weekend band").waitFor();
+  assert.equal(chats[3].group_name, "Weekend band");
+  await at("details").getByRole("button", {name:"Close details"}).click();
+  assert.equal(await at("title").textContent(), "Weekend band");
   assert.deepEqual(errors, []);
   await page.close();
 }

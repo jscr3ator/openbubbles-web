@@ -6,13 +6,13 @@ const pendingPreviews = new Set();
 let activePreviews = 0, viewerItem;
 const mediaObserver = new IntersectionObserver(entries => {
   for (const {target, isIntersecting} of entries) {
-    const item = mediaItems.get(target.dataset.record);
+    const item = mediaItems.get(target.dataset.mediaKey);
     if (!item || item.image || item.controller || item.failed) continue;
     if (isIntersecting) pendingPreviews.add(item);
     else pendingPreviews.delete(item);
   }
   drainPreviews();
-}, {root: document.getElementById("history"), rootMargin:"180px"});
+}, {rootMargin:"180px"});
 
 function drainPreviews() {
   while (activePreviews < 3 && pendingPreviews.size) {
@@ -74,7 +74,7 @@ async function loadPreview(item) {
     img.src = item.url;
     await img.decode();
     if (controller.signal.aborted) return;
-    const pane = $("history");
+    const pane = button.closest("#thread-rows") || $("history");
     const atBottom = pane.scrollTop + pane.clientHeight >= pane.scrollHeight - 40;
     item.image = img;
     button.replaceChildren(img);
@@ -98,19 +98,21 @@ async function loadPreview(item) {
   }
 }
 
-function attachmentElement(file) {
-  let item = mediaItems.get(file.record);
+function attachmentElement(file, row, scope) {
+  const key = JSON.stringify([scope, row.id, row.part, file.record]);
+  let item = mediaItems.get(key);
   if (item) return item.button;
   const title = file.name || "Attachment";
   const button = element("button", "file-link", title);
   button.type = "button";
   button.dataset.record = file.record;
+  button.dataset.mediaKey = key;
   button.onclick = () => downloadOriginal(file);
   item = {button, file};
-  mediaItems.set(file.record, item);
+  mediaItems.set(key, item);
   const isPhoto = /^image\/(gif|jpeg|png|webp|avif|heic|heif)(?:$|;)/i.test(file.mime || "") ||
     /\.(?:gif|jpe?g|png|webp|avif|hei[cf])$/i.test(title);
-  const video=/^video\//i.test(file.mime || "") || /\.(mov|mp4|webm)$/i.test(title);
+  const video=/^video\//i.test(file.mime || "") || (!/^audio\//i.test(file.mime || "") && /\.(mov|m4v|mp4|webm)$/i.test(title));
   const sound=file.kind==="voice" || /^audio\//i.test(file.mime || "") || /\.(m4a|mp3|ogg|wav|caf)$/i.test(title);
   if(video || sound) {
     const wrap=element("div","playable"), play=element("button","file-link",video?"Play video":"Play audio");
@@ -124,7 +126,14 @@ function attachmentElement(file) {
         const blob=await response.blob();
         if(controller.signal.aborted||session!==current)return;
         const player=document.createElement(video?"video":"audio");player.controls=true;player.playsInline=true;player.style.maxWidth="100%";
-        item.url=URL.createObjectURL(blob.slice(0,blob.size,needsAudioPreview?"audio/mp4":file.mime || (video?"video/mp4":"audio/mp4")));
+        const ext = title.toLowerCase().split(".").pop();
+        const fallback = {mov:"video/quicktime",webm:"video/webm",mp3:"audio/mpeg",wav:"audio/wav",ogg:"audio/ogg"};
+        item.url=URL.createObjectURL(blob.slice(0,blob.size,needsAudioPreview?"audio/mp4":file.mime || fallback[ext] || (video?"video/mp4":"audio/mp4")));
+        player.onerror = () => {
+          const note = element("small", "", "Playback unavailable. Download the original file.");
+          note.setAttribute("role","status");
+          wrap.replaceChildren(note,button);
+        };
         player.src=item.url;wrap.replaceChildren(player,button);
         player.play().catch(()=>{});
       }catch(e){if(!controller.signal.aborted)status(e.message);}finally{play.disabled=false;item.controller=null;}
@@ -153,15 +162,15 @@ function openMedia(item) {
   viewer.showModal();
 }
 
-function releaseMedia(keep) {
-  for (const [record, item] of mediaItems) {
-    if (keep?.has(record)) continue;
+function releaseMedia(detachedOnly = false) {
+  for (const [key, item] of mediaItems) {
+    if (detachedOnly && item.button.isConnected) continue;
     if (item === viewerItem) $("media-viewer").close();
     mediaObserver.unobserve(item.button);
     pendingPreviews.delete(item);
     item.controller?.abort();
     if (item.url) URL.revokeObjectURL(item.url);
-    mediaItems.delete(record);
+    mediaItems.delete(key);
   }
 }
 $("media-download").onclick = () => { if (viewerItem) downloadOriginal(viewerItem.file); };
