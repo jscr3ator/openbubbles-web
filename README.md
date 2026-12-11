@@ -46,7 +46,20 @@ This unofficial client uses the [OpenBubbles native library](https://github.com/
 
 **First time?** Have your Apple Account and a [Mac Hardware Info code or OABS export](https://github.com/OpenBubbles/Mac-Hardware-Info) ready. Activation needs that code even on Windows and Linux.
 
-### Linux or Windows with WSL 2
+### Download a desktop launcher
+
+[**Windows x64 · EXE**](https://github.com/jscr3ator/openbubbles-web/releases/download/v0.2.0-preview.1/OpenBubbles-Web-Windows.exe) &nbsp; · &nbsp; [**Mac · ZIP**](https://github.com/jscr3ator/openbubbles-web/releases/download/v0.2.0-preview.1/OpenBubbles-Web-Mac.zip) &nbsp; · &nbsp; [Checksums](https://github.com/jscr3ator/openbubbles-web/releases/tag/v0.2.0-preview.1)
+
+These unsigned previews bundle the server. They still need testing on Windows and macOS. Your OS may block them. [Setup details and alternatives](docs/guide.md#desktop-launchers)
+
+- **Windows** — Open the EXE. Approve WSL 2 and Ubuntu setup if prompted. You may need to restart, create an Ubuntu user, then reopen the EXE.
+- **Mac** — Unzip, open **OpenBubbles Web**, and click **Install**. The app downloads a private Linux VM. Apple silicon also needs Rosetta.
+
+When your browser opens, press **Y** in the Windows window or choose **Show Key** on Mac. [Sign in](#sign-in).
+Leave the launcher running. Reopen it after restarting your computer.
+
+<details>
+<summary><strong>Linux or Windows with WSL 2 · command-line install</strong></summary>
 
 On an **x86-64** computer, paste this into a Linux terminal or Ubuntu on Windows. It downloads and starts the prebuilt server. No Docker, Git, Dart, or administrator privileges needed for the installer.
 
@@ -56,8 +69,7 @@ file=$(mktemp) && curl -fL https://github.com/jscr3ator/openbubbles-web/releases
 
 Press **Y** to show your private key, then open [your inbox](http://127.0.0.1:8741) and [sign in](#sign-in). Keep the terminal open. To restart, run `~/.local/share/openbubbles-web/start`.
 
-<details>
-<summary><strong>Windows setup, Linux requirements, and updates</strong></summary>
+**Windows setup, Linux requirements, and updates**
 
 On Windows x64 without WSL, open PowerShell as administrator, run `wsl --install -d Ubuntu`, restart if prompted, then open Ubuntu and create your Linux user. Run the command above **inside Ubuntu**. WSL 2 and Windows localhost forwarding must be enabled.
 

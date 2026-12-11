@@ -2,3 +2,4 @@
 *.command text eol=lf
 *.cmd text eol=crlf
 packaging/start text eol=lf
+packaging/desktop/Mac text eol=lf

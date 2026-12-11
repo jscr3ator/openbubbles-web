@@ -1,0 +1,27 @@
+base:
+- template:_images/debian-12
+vmType: vz
+cpus: 2
+memory: 2GiB
+disk: 32GiB
+mounts: []
+ssh:
+  loadDotSSHPubKeys: false
+containerd:
+  user: false
+  system: false
+portForwards:
+- guestPort: 8741
+  hostIP: "127.0.0.1"
+  hostPort: 8741
+- guestPortRange: [1, 65535]
+  ignore: true
+provision:
+- mode: system
+  script: |
+    #!/bin/bash
+    set -eu
+    export DEBIAN_FRONTEND=noninteractive
+    dpkg --add-architecture amd64
+    apt-get update
+    apt-get install -y --no-install-recommends ca-certificates libc6:amd64 libgcc-s1:amd64 libsqlite3-0:amd64 zlib1g:amd64

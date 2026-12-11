@@ -1,0 +1,91 @@
+#!/bin/bash
+set -euo pipefail
+umask 077
+export PATH=/usr/bin:/bin:/usr/sbin:/sbin
+resources="$(cd "$(dirname "$0")/../Resources" && pwd)"
+export LIMA_HOME="$HOME/.openbubbles-web/lima"
+state="$HOME/.openbubbles-web"
+mkdir -p "$state"
+cd "$state"
+log="$state/startup.log"
+exec >"$log" 2>&1
+ctl="$state/lima-2.3.1/bin/limactl"
+url=http://127.0.0.1:8741
+started=false
+progress=
+finish() {
+  result=$?
+  trap - EXIT
+  if [[ -n "$progress" ]]; then kill "$progress" 2>/dev/null || true; fi
+  if [[ "$started" == true ]]; then "$ctl" stop inbox || true; fi
+  if [[ $result != 0 ]]; then
+    osascript -e 'display alert "OpenBubbles Web couldn’t start" message "Check your connection, available disk space and Rosetta on Apple silicon. Open the local startup log for details. Keep it private." buttons {"Close", "Open Log"} default button "Open Log"' | grep -q 'Open Log' && open -t "$log"
+  fi
+  exit "$result"
+}
+trap finish EXIT
+if nc -z 127.0.0.1 8741; then
+  osascript -e 'display alert "Port 8741 is already in use" message "Stop the other inbox or service before launching OpenBubbles Web."'
+  exit 0
+fi
+if [[ ! -f "$LIMA_HOME/inbox/lima.yaml" ]]; then
+  osascript -e 'display dialog "Install OpenBubbles Web? This downloads Lima and sets up a private Debian virtual machine. Allow several minutes and a few GB of space. Apple silicon also needs Rosetta. Your inbox stays on this Mac." with title "OpenBubbles Web" buttons {"Cancel", "Install"} default button "Install" cancel button "Cancel"' || exit 0
+fi
+osascript -e 'display dialog "Preparing your inbox… First launch may take several minutes. Your browser will open when ready." with title "OpenBubbles Web" buttons {"Hide"} giving up after 900' &
+progress=$!
+arch=$(uname -m)
+if [[ "$(sysctl -n hw.optional.arm64 2>/dev/null || true)" == 1 ]]; then arch=arm64; fi
+if [[ ! -x "$ctl" ]]; then
+  case "$arch" in
+    arm64) hash=79d2b6c357cfd1c4a93ead440d7f545c5b5e159d1c2090c4a2b418cfa4198bc1 ;;
+    x86_64) hash=56a2c9f6a78267d333ebd48da3e254898dc5dce81eb16757e8908404de909baf ;;
+    *) exit 1 ;;
+  esac
+  curl -fLsS --retry 3 "https://github.com/lima-vm/lima/releases/download/v2.3.1/lima-2.3.1-Darwin-$arch.tar.gz" -o lima.tar.gz
+  printf '%s  lima.tar.gz\n' "$hash" | shasum -a 256 -c -
+  stage=$(mktemp -d "$state/new.XXXXXXXX")
+  tar xzf lima.tar.gz -C "$stage"
+  test -x "$stage/bin/limactl"
+  mv "$stage" "$state/lima-2.3.1"
+  rm -f lima.tar.gz
+fi
+if [[ ! -f "$LIMA_HOME/inbox/lima.yaml" ]]; then
+  cp "$resources/inbox.yaml" inbox.yaml
+  if [[ "$arch" == arm64 ]]; then
+    printf '\nrosetta:\n  enabled: true\n  binfmt: true\n' >> inbox.yaml
+  fi
+  "$ctl" create --tty=false --name=inbox "$state/inbox.yaml"
+fi
+started=true
+"$ctl" start --tty=false --timeout=15m inbox
+guest() { "$ctl" shell --tty=false --workdir=/ inbox "$@"; }
+guest bash -c "$(cat "$resources/guest.sh")" obweb "$(cat "$resources/hash")" < "$resources/OpenBubbles-Web.sh" &
+server=$!
+ready=false
+for ((i=0;i<90;i++)); do
+  kill -0 "$server"
+  if curl --noproxy '*' -fs --max-time 2 "$url/" | grep OpenBubbles >/dev/null; then ready=true; break; fi
+  sleep 1
+done
+[[ "$ready" == true ]] || exit 1
+kill "$progress" 2>/dev/null || true
+progress=
+open "$url"
+while kill -0 "$server" 2>/dev/null; do
+  action=$(osascript -e 'button returned of (display dialog "Your inbox is running at 127.0.0.1:8741. Keep this app open while using Messages." with title "OpenBubbles Web" buttons {"Stop Server", "Show Key", "Open Inbox"} default button "Open Inbox")') || exit 0
+  case "$action" in
+    "Open Inbox") open "$url" ;;
+    "Show Key")
+      # Read the secret inside the dialog process. Never put it in argv or logs.
+      osascript - "$ctl" >/dev/null <<'APPLESCRIPT' || true
+on run argv
+  set tool to quoted form of (item 1 of argv)
+  set k to do shell script tool & " shell --tty=false --workdir=/ inbox bash -c " & quoted form of "cat ~/.local/share/openbubbles-web/data/access-key"
+  display dialog "Private server key. Anyone with it can access your messages." default answer k buttons {"Done"} with title "OpenBubbles Web"
+end run
+APPLESCRIPT
+      ;;
+    "Stop Server") exit 0 ;;
+  esac
+done
+exit 1

@@ -6,9 +6,21 @@
 
 Your browser talks to a Dart server on a computer you control. The server uses the OpenBubbles native library to register with Apple, process messages, and keep a private SQLite inbox and media cache. Closing the browser is fine. Sleeping or shutting down the host takes the inbox offline.
 
+### Desktop launchers
+
+[Download the desktop preview](https://github.com/jscr3ator/openbubbles-web/releases/tag/v0.2.0-preview.1). Both launchers contain the Linux server. They use port 8741 on the host’s loopback interface. They need internet for first-time setup. They do not install Docker or start automatically at login.
+
+**Preview status** — The launchers are unsigned and the Mac app is not notarized. Their setup logic was tested with simulated OS commands on Linux. Native launch, Apple sign-in and OS prompts still need testing on these platforms. If the OS blocks a download, keep its protections enabled and use the command-line or Docker option below. Compare the download to the release’s SHA256SUMS with `Get-FileHash .\OpenBubbles-Web-Windows.exe` in PowerShell or `shasum -a 256 OpenBubbles-Web-Mac.zip` in Terminal.
+
+**Windows x64** — The EXE looks for a WSL 2 distribution named Ubuntu. If missing, it offers to start Microsoft’s installer with administrator approval. Windows may require virtualization support, a reboot and completion of Ubuntu setup. Run the EXE as your usual Windows user. It uses the same data as the [prebuilt installer](#prebuilt-installer) under that Ubuntu user. Press Ctrl+C to stop. Removing the Ubuntu distribution deletes that inbox.
+
+**Mac** — Requires macOS 14 or later with Apple virtualization support. Keep the unzipped app in Applications. The launcher downloads [Lima](https://github.com/lima-vm/lima) 2.3.1, checks its SHA-256 digest, then provisions Debian 12 with 2 GB of RAM and a growable 32 GB virtual disk. It uses Rosetta on Apple silicon. The VM does not mount your Mac home directory. Use **Stop Server** before shutting down. The VM, its private inbox and startup log live under `~/.openbubbles-web/`. Deleting that folder deletes the inbox. Replacing just the app preserves it.
+
+Existing Docker and source installations use separate storage. To keep using an existing inbox, leave its server running and [connect a browser](../README.md#connect-another-device). Never paste server keys or setup logs into a public issue.
+
 ### Prebuilt installer
 
-The [one-command install](../README.md#quick-start) runs on x86-64 Linux with glibc 2.34 or newer, including Ubuntu 22.04 or newer in WSL 2. It uses Bash, curl, tar, gzip, coreutils, SQLite, zlib, and system CA certificates. On minimal Ubuntu systems, install missing packages with `sudo apt install curl ca-certificates libsqlite3-0 zlib1g`. FFmpeg and HEIC tools are optional for media features. Mac hosts still need a Linux environment such as Docker Desktop.
+The [one-command install](../README.md#quick-start) runs on x86-64 Linux with glibc 2.34 or newer, including Ubuntu 22.04 or newer in WSL 2. It uses Bash, curl, tar, gzip, coreutils, SQLite, zlib, and system CA certificates. On minimal Ubuntu systems, install missing packages with `sudo apt install curl ca-certificates libsqlite3-0 zlib1g`. FFmpeg and HEIC tools are optional for media features. The Mac preview manages a dedicated Linux VM.
 
 The command downloads executable code from this project's latest GitHub release. To check it first, [download both release files](https://github.com/jscr3ator/openbubbles-web/releases/latest) into an empty folder. Run `sha256sum -c SHA256SUMS` there, then `bash OpenBubbles-Web.sh` as your regular user. The installer checks the embedded archive before extracting it. No system services are installed.
 
@@ -156,6 +168,8 @@ sha256sum OpenBubbles-Web.sh > SHA256SUMS
 ```
 
 Run `bash test/installer_test.sh OpenBubbles-Web.sh` before attaching both files to a GitHub release. The test uses a temporary home directory and an automatically selected port.
+
+With Go, zip and unzip on Linux, run `bash packaging/desktop/build.sh OpenBubbles-Web.sh /tmp/obweb-desktop` and `bash test/desktop_test.sh /tmp/obweb-desktop` to package and check the desktop previews. Verify the native OS setup and sign the applications before a stable desktop release.
 
 ## Credits
 
