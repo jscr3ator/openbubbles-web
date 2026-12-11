@@ -416,7 +416,21 @@ Future<void> main() async {
         'Duplicate delivery cannot revive an unsent attachment');
     final calls = account.calls
       ..room = 'A'
-      ..phase = 'connected';
+      ..contact = store.callContact(id)
+      ..phase = 'ringing';
+    final connected = api.FTMessage.joinEvent(
+        guid: 'A', participant: BigInt.one, handle: id, ring: false);
+    await calls.received(connected);
+    final start = calls.status!['connectedAt'];
+    check(
+        start is int &&
+            calls.phase == 'connected' &&
+            calls.contact?['id'] == id &&
+            !calls.contact!.containsKey('preview'),
+        'FaceTime uses the conversation portrait without message previews');
+    await calls.received(connected);
+    check(calls.status!['connectedAt'] == start,
+        'Joining again preserves call time');
     api.FTMessage join(String room) =>
         api.FTMessage.letMeInRequest(api.LetMeInRequest(
             sharedSecret: Uint8List(0),
@@ -431,7 +445,11 @@ Future<void> main() async {
     check(calls.guests.length == 1,
         'Matching guest waits for explicit admission');
     calls.clear();
-    check(calls.status == null && calls.guests.isEmpty,
+    check(
+        calls.status == null &&
+            calls.guests.isEmpty &&
+            calls.contact == null &&
+            calls.connectedAt == null,
         'End call clears pending requests');
     store.typing(id, 'friend', true);
     check((store.chats(0).first['typing'] as List).single == 'friend',

@@ -36,6 +36,11 @@
     </div>
   </main>
   <main id="inbox" hidden>
+    <button id="call-bar" hidden aria-haspopup="dialog">
+      <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="1" y="5" width="15" height="14" rx="4"/><path d="M17 10l5-4q1-.7 1 1v10q0 1.7-1 1l-5-4z"/></svg>
+      <span id="call-summary"></span><span id="call-time"></span>
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" aria-hidden="true"><path d="m7 10 5 5 5-5"/></svg>
+    </button>
     <aside>
       <div class="list-head"><h1>Messages</h1><button id="new-chat" aria-label="New message" title="New message"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5H6a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2v-6M10 14l1-4L18.5 2.5l3 3L14 13zM17 4l3 3"/></svg></button></div>
       <div class="search-box"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="10" cy="10" r="6.7"/><path d="m15 15 5 5"/></svg><input id="search" type="search" placeholder="Search" maxlength="256" aria-label="Search conversations and messages" aria-controls="chats"></div>
@@ -95,7 +100,15 @@
       <div id="effect-stage"><div class="bubble" id="effect-sample"></div></div><div id="effect-options"></div>
       <div class="actions"><button id="effect-none">No effect</button><button id="effect-apply">Apply to draft</button><button id="effect-send" class="primary">Send</button></div>
     </dialog>
-    <dialog id="call-sheet" aria-labelledby="call-title"><header class="sheet-head"><h2 id="call-title">FaceTime</h2><button class="icon-button" data-close="call-sheet" aria-label="Close FaceTime">×</button></header><p id="call-label"></p><div id="call-guests"></div><p role="alert" id="call-error"></p><div class="actions" id="call-actions"></div></dialog>
+    <dialog id="call-sheet" aria-labelledby="call-title" aria-describedby="call-label call-help">
+      <button id="call-collapse" class="icon-button" data-close="call-sheet" aria-label="Minimize FaceTime"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><path d="m6 9 6 6 6-6"/></svg></button>
+      <div id="call-avatar" aria-hidden="true"></div>
+      <h2 id="call-title"></h2>
+      <p id="call-label" role="status"></p><span id="call-duration"></span>
+      <p id="call-help"></p>
+      <div id="call-guests" aria-live="polite"></div><p role="alert" id="call-error"></p>
+      <div id="call-actions"></div>
+    </dialog>
     <dialog id="library-sheet" aria-labelledby="library-title"><header class="sheet-head"><h2 id="library-title"></h2><button class="icon-button" data-close="library-sheet" aria-label="Close library">×</button></header>
       <div class="segment" id="gif-sources" hidden><button id="gif-online">Search GIFs</button><button id="gif-shared">Shared GIFs</button></div>
       <div class="segment" id="shared-kinds" role="group" aria-label="Shared attachment type" hidden><button data-kind="photo">Photos</button><button data-kind="video">Videos</button><button data-kind="file">Files</button></div>
@@ -103,7 +116,18 @@
       <div id="library-grid"></div><p class="note" id="library-notice" role="status"></p><div class="actions"><button id="library-more" hidden>More</button><button id="library-file" hidden>Choose file…</button><button id="library-import">Choose photo or video…</button></div></dialog>
     <dialog id="voice-sheet" aria-labelledby="voice-title"><header class="sheet-head"><h2 id="voice-title">Audio Message</h2><button class="icon-button" data-close="voice-sheet" aria-label="Close audio message">×</button></header>
       <p id="voice-status" role="status"></p><audio id="voice-preview" controls hidden></audio><div class="actions"><button id="voice-record">Record</button><button id="voice-use" class="primary" disabled>Use recording</button></div></dialog>
-    <dialog id="message-sheet" aria-labelledby="message-title"><header class="sheet-head"><h2 id="message-title">Message</h2><button class="icon-button" data-close="message-sheet" aria-label="Close message actions">×</button></header><p class="action-quote" id="action-text"></p><div id="tapbacks"></div><div id="message-actions"></div><div id="edit-fields" hidden><label for="edit-body">Edit message</label><textarea id="edit-body" maxlength="8000"></textarea><button class="primary" id="edit-save">Save edit</button></div><p id="action-error" role="alert"></p></dialog>
+    <dialog id="message-sheet" aria-label="Message actions" autofocus>
+      <div id="tapbacks" role="group" aria-label="Tapback"></div>
+      <div id="action-text" dir="auto"></div>
+      <div id="message-actions"></div>
+      <div id="edit-fields" hidden>
+        <label for="edit-body">Edit message</label>
+        <textarea id="edit-body" maxlength="8000"></textarea>
+        <button class="primary" id="edit-save">Save edit</button>
+      </div>
+      <p id="action-error" role="alert"></p>
+      <button class="dismiss-actions" data-close="message-sheet" aria-label="Close message actions">Close</button>
+    </dialog>
     <dialog id="thread-sheet" aria-labelledby="replies-title"><header class="sheet-head"><h2 id="replies-title">Replies</h2><button class="icon-button" data-close="thread-sheet" aria-label="Close replies">×</button></header><ol id="thread-rows"></ol><p id="thread-error" role="alert" hidden></p><div class="actions"><button id="thread-retry" hidden>Retry</button><button id="thread-more" hidden>More replies</button><button class="primary" id="thread-reply">Reply</button></div></dialog>
     <dialog id="media-viewer" aria-labelledby="media-title">
       <header class="sheet-head"><h2 id="media-title"></h2><button type="button" id="media-download" class="small-action">Download</button><button type="button" class="icon-button" data-close="media-viewer" aria-label="Close image">×</button></header>

@@ -357,74 +357,161 @@ aside footer {
   opacity: 1;
 }
 .reaction-badge {
-  position: absolute;
-  top: -13px;
-  right: 0;
-  font-size: 0.68rem;
-  line-height: 1.1;
-  padding: 3px 5px;
-  border-radius: 10px;
-  box-shadow: 0 0 0 2px var(--surface);
+  position:absolute;
+  display:flex;
+  align-items:center;
+  gap:2px;
+  top:-17px;
+  right:-10px;
+  padding:5px 7px;
+  border-radius:18px;
+  background:var(--bubble);
+  font-size:.71rem;
+  font-weight:600;
+  box-shadow:0 0 0 2px var(--surface);
 }
-.mine .reaction-badge {
-  right: auto;
-  left: 0;
+.reaction-badge.own { background:var(--mine); color:white }
+.mine .reaction-badge { right:auto; left:-10px }
+.reaction-badge::after {
+  content:"";
+  position:absolute; bottom:-3px; right:0;
+  width:6px; height:6px;
+  border-radius:50%; background:inherit;
+  box-shadow:0 0 0 1.5px var(--surface);
 }
-#messages .reacted {
-  margin-top: 17px;
+.mine .reaction-badge::after { right:auto; left:0 }
+#messages .reacted { margin-top:21px }
+.tap-icon {
+  display:grid; place-items:center; line-height:1;
+  font-size:1em; width:1em; height:1em;
+  filter:drop-shadow(0 1px 1px #0002);
 }
-.action-quote {
-  font-size: 0.85rem;
-  color: var(--muted);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  margin-bottom: 12px;
+.tap-icon svg { width:100%; height:100% }
+.tap-icon.heart { color:#ff3965 }
+.tap-icon.like, .tap-icon.dislike { color:#ffb320 }
+.tap-icon.dislike svg { transform:rotate(180deg) }
+.tap-icon.emphasis { color:#ff473e }
+.tap-icon.question { color:#9966f5 }
+.tap-icon.laugh {
+  font-size:.55em;
+  width:auto; height:auto;
+  transform:rotate(-11deg);
+  white-space:pre;
+  letter-spacing:-.065em;
+  line-height:.88;
+  font-weight:950;
+  color:#138af7;
+}
+.reaction-badge .tap-icon { font-size:15px }
+.reaction-badge .laugh { font-size:8px }
+.reaction-badge.own :is(.laugh,.question), #tapbacks [aria-pressed=true] :is(.laugh,.question) { color:white }
+.action-source { visibility:hidden }
+#message-sheet {
+  --sheet-width:354px;
+  --edge:0px; --top:0px;
+  position:fixed;
+  --sheet-top:min(var(--top),max(0px,100dvh - 290px));
+  --sheet-edge:min(var(--edge),max(0px,100vw - var(--sheet-width)));
+  inset:var(--sheet-top) auto auto var(--sheet-edge);
+  margin:0;
+  padding:18px 14px;
+  width:min(var(--sheet-width),100vw);
+  max-width:100vw;
+  max-height:calc(100dvh - var(--sheet-top));
+  border-radius:0;
+  background:none;
+  box-shadow:none;
+  backdrop-filter:none;
+  -webkit-backdrop-filter:none;
+  overflow:auto;
+  animation:none;
+}
+#message-sheet.outgoing { left:auto; right:var(--sheet-edge) }
+#message-sheet::backdrop { background:#0002; backdrop-filter:blur(3px) }
+#tapbacks, #message-actions, #edit-fields, #action-error:not(:empty) {
+  background:var(--menu);
+  box-shadow:var(--menu-shadow);
+  backdrop-filter:blur(30px) saturate(175%);
+  -webkit-backdrop-filter:blur(30px) saturate(175%);
 }
 #tapbacks {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: space-around;
-  gap: 2px;
-  padding: 6px;
-  border-radius: 18px;
-  background: var(--field);
+  display:flex; align-items:center;
+  padding:6px;
+  border-radius:40px;
+  position:relative;
+  z-index:1;
 }
+#tapbacks::before, #tapbacks::after {
+  content:""; position:absolute; bottom:-7px; left:24px;
+  width:14px; height:14px; border-radius:50%; background:var(--menu);
+}
+#tapbacks::after { width:6px; height:6px; bottom:-14px; left:18px }
+.outgoing #tapbacks::before { left:auto; right:24px }
+.outgoing #tapbacks::after { left:auto; right:18px }
 #tapbacks button {
-  border-radius: 50%;
-  padding: 5px;
-  background: transparent;
-  font-size: 1.2rem;
+  flex:1; min-width:0; aspect-ratio:1;
+  padding:0;
+  display:grid; place-items:center;
+  border-radius:50%;
+  background:none;
+  font-size:clamp(20px,6.6vw,27px);
+  touch-action:manipulation;
 }
-#tapbacks button[aria-pressed="true"] {
-  background: var(--surface);
-}
+#tapbacks button[aria-pressed=true] { background:var(--mine) }
 #tapbacks .more-emoji {
-  align-self: center;
-  padding: 0;
-  width: 28px;
-  height: 28px;
-  background: var(--group);
-  color: var(--tint);
+  background:var(--field); color:var(--muted);
+  font-weight:400; line-height:1;
+  margin:3px; flex:.88;
 }
+#action-text {
+  width:fit-content;
+  max-width:95%;
+  margin:18px 0 12px;
+  background:var(--bubble);
+  color:var(--ink);
+  font-size:.94rem;
+  line-height:1.35;
+  box-shadow:0 2px 9px #0001;
+  border-radius:19px;
+  padding:8px 14px;
+  white-space:pre-wrap;
+  overflow-wrap:anywhere;
+  overflow:hidden;
+  display:-webkit-box;
+  -webkit-line-clamp:4;
+  -webkit-box-orient:vertical;
+}
+.outgoing #action-text { background:var(--mine); color:#fff }
 #message-actions {
-  display: grid;
-  gap: 1px;
-  margin-top: 12px;
+  display:grid; overflow:hidden; border-radius:17px;
+  width:min(215px,100%);
 }
 #message-actions button {
-  text-align: left;
-  background: var(--group);
-  color: var(--tint);
-  padding: 10px;
+  display:flex; justify-content:space-between; align-items:center; gap:12px;
+  color:var(--ink); background:none;
+  min-height:42px;
+  border-radius:0;
+  padding:9px 15px;
+  font-size:.91rem; font-weight:450;
 }
-#edit-fields {
-  display: grid;
-  gap: 8px;
-  margin-top: 12px;
+#message-actions button:focus-visible { outline-offset:-3px }
+#message-actions button + button { border-top:1px solid var(--hairline) }
+#message-actions button.destructive { color:var(--danger) }
+#message-actions svg { width:18px; height:18px }
+.outgoing :is(#action-text,#message-actions) { margin-left:auto }
+#edit-fields { display:grid; gap:8px; padding:14px; border-radius:18px }
+#edit-body { min-height:90px; resize:vertical }
+#message-sheet:has(#edit-fields:not([hidden])) :is(#tapbacks,#message-actions,#action-text) { display:none }
+#action-error:not(:empty) { margin-top:10px; padding:10px; border-radius:14px; font-size:.875rem; color:var(--danger) }
+.dismiss-actions:not(:focus-visible) { position:absolute; clip-path:inset(50%); width:1px; height:1px; padding:0 }
+@media(hover:hover) {
+  #tapbacks button[aria-pressed=false]:hover, #message-actions button:hover { background:var(--hover) }
 }
-#action-error {
-  color: var(--danger);
+@media(max-width:650px) {
+  #message-sheet { --sheet-width:372px }
+  #message-sheet::backdrop { background:#0003; backdrop-filter:blur(9px) saturate(130%) }
+  #message-actions button { font-size:1rem; min-height:46px }
+  #action-text { font-size:1.02rem }
 }
 #thread-rows {
   display: flex;
@@ -831,27 +918,55 @@ li:has(.quote) > .message-link {
   width: 20px;
   height: 20px;
 }
-#call-label {
-  padding: 8px 0;
-  overflow-wrap: anywhere;
+#inbox:has(#call-bar:not([hidden])) { grid-template-rows: auto minmax(0,1fr) }
+#call-bar {
+  grid-column: 1/-1;
+  display:flex;
+  align-items:center;
+  justify-content:center;
+  gap:8px;
+  padding:calc(8px + env(safe-area-inset-top)) 14px 8px;
+  min-height:38px;
+  background:#087e42;
+  border-radius:0;
+  color:white;
+  font-size:.84rem;
+  font-weight:600;
 }
-#call-actions a {
-  align-self: center;
-  text-decoration: none;
-  padding: 7px;
+#call-summary { white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
+#call-bar svg { width:16px; height:16px }
+#call-time, #call-duration { font-variant-numeric:tabular-nums }
+#call-sheet {
+  width:min(360px,calc(100vw - 24px));
+  margin:auto;
+  border-radius:30px;
+  text-align:center;
+  padding:28px 20px 20px;
+  background:linear-gradient(155deg,#353a43f7,#18191ef7);
+  color:#fff;
+  box-shadow:0 16px 65px #0005,inset 0 0 0 1px #ffffff24;
+  color-scheme:dark;
 }
-#call-error {
-  color: var(--danger);
+#call-collapse { position:absolute; left:14px; top:14px; width:32px; height:32px; background:#ffffff1f; color:white }
+#call-collapse svg { width:18px }
+#call-avatar { width:84px; height:84px; margin:0 auto 14px; font-size:1.85rem; box-shadow:0 4px 18px #0002 }
+#call-title { font-size:1.4rem; font-weight:600; letter-spacing:-.035em; margin-bottom:4px; overflow-wrap:anywhere }
+#call-label, #call-duration { display:inline; color:#e4e6ed; font-size:.96rem }
+#call-duration:not(:empty)::before { content:" · " }
+#call-help { color:#c7c9cf; margin:16px auto; font-size:.81rem; line-height:1.4; max-width:31ch; text-wrap:balance }
+#call-actions, .call-guest { display:flex; align-items:center; gap:9px; margin-top:14px }
+#call-actions > *, .call-guest button {
+  display:grid; place-items:center; min-height:44px; border-radius:24px;
+  background:#ffffff24; color:white; font-weight:600; font-size:.875rem;
+  padding:9px 13px; text-decoration:none;
 }
-.call-guest {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  margin-block: 8px;
-}
-.call-guest span {
-  flex: 1;
-}
+#call-actions > * { flex:1 }
+#call-actions .call-go, .call-guest .call-go { background:#30d158; color:#062d13 }
+#call-actions .call-end { background:#d92828 }
+.call-guest { background:#ffffff14; padding:10px; border-radius:18px; text-align:left; font-size:.85rem }
+.call-guest span { flex:1; overflow-wrap:anywhere; unicode-bidi:plaintext }
+.call-guest button { min-height:36px; padding:7px 10px }
+#call-error { color:#ffada7; font-size:.85rem }
 @media (max-width: 650px) {
   #video-call {
     position: absolute;
@@ -1129,4 +1244,59 @@ li:has(.quote) > .message-link {
   .bubble.emoji-only { font-size:3rem }
   .thread-name svg { display:block }
   #messages.show-times .bubble-line :is(.message-more,.reply-action) { visibility:hidden }
+}
+
+/* Motion follows the interaction. Background refreshes keep the transcript still. */
+@media (prefers-reduced-motion:no-preference) {
+  :root { --settle:cubic-bezier(.19,.93,.28,1.12); --glide:cubic-bezier(.17,.82,.29,1) }
+  @keyframes lift {
+    from { opacity:0; translate:0 9px; scale:.94 }
+    to { opacity:1; translate:0; scale:1 }
+  }
+  @keyframes arrive {
+    from { opacity:0; translate:0 16px; scale:.79 }
+    72% { opacity:1; scale:1.016 }
+    to { translate:0; scale:1 }
+  }
+  @keyframes tap-pop {
+    from { opacity:0; scale:.52; translate:0 4px }
+    62% { opacity:1; scale:1.1; translate:0 -1px }
+    to { scale:1; translate:0 }
+  }
+  @keyframes veil { from { opacity:0 } }
+  @keyframes call-enter { from { opacity:0; translate:0 -12px } }
+  @keyframes push-thread { from { opacity:.45; translate:24% 0 } }
+  @keyframes return-list { from { opacity:.55; translate:-10% 0 } }
+  dialog[open]::backdrop { animation:veil .18s ease-out }
+  dialog[open], .menu { animation-timing-function:var(--glide) }
+  .menu { transform-origin:bottom left; animation:lift .2s var(--settle) }
+  #call-sheet[open], #message-sheet[open] :is(#action-text,#message-actions,#edit-fields),
+  #reply-bar, #chosen-effect, #typing-status { animation:lift .23s var(--settle) }
+  #call-bar, .call-guest { animation:call-enter .24s var(--glide) }
+  #tapbacks { transform-origin:12% 100%; animation:lift .22s var(--settle) }
+  #message-sheet.outgoing #tapbacks { transform-origin:88% 100% }
+  #tapbacks button, .reaction-badge.added, #latest, #send:not(:disabled) { animation:tap-pop .28s var(--glide) backwards }
+  #tapbacks button:nth-child(2) { animation-delay:20ms }
+  #tapbacks button:nth-child(3) { animation-delay:35ms }
+  #tapbacks button:nth-child(4) { animation-delay:50ms }
+  #tapbacks button:nth-child(5) { animation-delay:65ms }
+  #tapbacks button:nth-child(6) { animation-delay:80ms }
+  #tapbacks button:nth-child(n+7) { animation-delay:95ms }
+  .arriving { transform-origin:bottom left; animation:arrive .31s var(--glide) }
+  .mine .arriving { transform-origin:bottom right }
+  .message-more { transition:opacity .16s ease-out }
+  :is(.icon-button,#send,#mic,#back,.reaction-badge,.pinned .avatar,#call-actions > *,#tapbacks .tap-icon,.emoji-tile) {
+    transition:scale .2s var(--settle), background-color .14s ease-out;
+  }
+  :is(.icon-button,#send,#mic,#back,.reaction-badge,#call-actions > *, .emoji-tile):active,
+  .pinned:active .avatar, #tapbacks button:active .tap-icon { scale:.87 }
+  .chat, #message-actions button { transition:background-color .14s ease-out }
+  @media (hover:hover) {
+    #tapbacks button:hover:not(:active) .tap-icon { scale:1.23 }
+    .pinned:hover:not(:active) .avatar { scale:1.035 }
+  }
+  @media (max-width:650px) {
+    #inbox.open #thread { animation:push-thread .26s var(--glide) }
+    #inbox:not(.open) aside { animation:return-list .23s var(--glide) }
+  }
 }

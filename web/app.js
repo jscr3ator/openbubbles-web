@@ -358,8 +358,16 @@ function renderBody(bubble, row, thread = false) {
   }
 }
 const messageClock = new Intl.DateTimeFormat(undefined,{hour:"numeric",minute:"2-digit"});
-function renderMessages(rows, unreadLatest) {
+function renderMessages(rows, unreadLatest, live) {
   const ordered = rows.slice().reverse().flatMap(expandParts), items = [];
+  const old = live ? $("messages").querySelectorAll("[data-message-id]") : [];
+  const previous = old[old.length-1]?.dataset.messageId;
+  const boundaryIndex = previous ? ordered.findLastIndex(row => row.id === previous) : -1;
+  const badges = new Map();
+  for (const li of old) {
+    const badge = li.querySelector(".reaction-badge");
+    badges.set(li.dataset.messageId + ":" + li.dataset.part, badge?.getAttribute("aria-label"));
+  }
   const lastOutbound = ordered.slice().reverse().find(row => row.mine && row.renamedTo == null);
   ordered.forEach((row,index) => {
     const prev=ordered[index-1], next=ordered[index+1];
@@ -420,6 +428,11 @@ function renderMessages(rows, unreadLatest) {
     const labels={failed:"Not sent",sending:"Sending…",unconfirmed:"Unconfirmed",sent:"Sent",delivered:"Delivered",read:"Read"};
     if (row.mine && (row === lastOutbound || row.failed)) li.append(element("p","meta",labels[row.status] || ""));
     decorateMessage(row,li,bubble, row.id === unreadLatest);
+    if (boundaryIndex >= 0 && index > boundaryIndex && index >= ordered.length-4)
+      line.classList.add("arriving");
+    const badge = line.querySelector(".reaction-badge"), key = row.id + ":" + row.part;
+    if (badge && badges.has(key) && badges.get(key) !== badge.getAttribute("aria-label"))
+      badge.classList.add("added");
     items.push(li);
   });
   $("messages").replaceChildren(...items);
@@ -471,11 +484,12 @@ async function loadHistory(offset = messageOffset, jump = false, readLatest = tr
   if (session !== current || active !== chat || version !== historyVersion) return;
   const pane = $("history");
   const atBottom = pane.scrollTop + pane.clientHeight >= pane.scrollHeight - 40;
+  const live = !messageOffset && !offset && !!renderedHistory;
   messageOffset = offset;
   $("more-messages").hidden = rows.length < pageSize;
   const snapshot = JSON.stringify(rows);
   if (renderedHistory !== snapshot) {
-    renderMessages(rows, openingUnread && !rows[0]?.mine ? rows[0]?.id : null);
+    renderMessages(rows, openingUnread && !rows[0]?.mine ? rows[0]?.id : null, live);
     renderedHistory = snapshot;
   }
   if (jump || atBottom) pane.scrollTop = offset && jump ? 0 : pane.scrollHeight;
@@ -528,12 +542,13 @@ let stage;
 async function showStep(state) {
   stage = state.stage;
   if (stage === "ready") {
-    session.readReceipts=!!state.readReceipts;session.handles=state.handles || [];updateCall(state.call);
+    session.readReceipts=!!state.readReceipts;session.handles=state.handles || [];
     const current = session;
     await loadChats();
     if (session !== current) return;
     $("pair").hidden = true;
     $("inbox").hidden = false;
+    updateCall(state.call);
     startWatching();
     $("setup-fields").replaceChildren();
     session.syncApproval = state.sync?.phase === "approval";
@@ -807,6 +822,8 @@ async function startWatching() {
       if (watchController !== controller) break;
       if (!Number.isSafeInteger(next.revision)) throw Error("Invalid update.");
       if ("call" in next)updateCall(next.call);
+      // Keep FaceTime requests live behind Apple's window without reading chats.
+      if (document.hidden) { revision = next.revision; continue; }
       if (next.revision === revision) continue;
       const reads = [];
       if (chatOffset === 0) reads.push(loadChats());
@@ -823,7 +840,9 @@ async function startWatching() {
     }
   }
 }
-document.addEventListener("visibilitychange", () => { if (document.hidden) stopWatching(); else startWatching(); });
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden) { stopWatching(); startWatching(); }
+});
 
 const picker = $("file-picker");
 let fileTarget;

@@ -11,6 +11,8 @@ class Calls {
   final Account account;
   Calls(this.account);
   String? room, link;
+  Row? contact;
+  int? connectedAt;
   String name = '', phase = 'idle';
   bool busy = false;
   Timer? timeout;
@@ -38,7 +40,9 @@ class Calls {
       ? null
       : {
           'id': room,
-          'name': name,
+          'name': contact?['name'] ?? name,
+          if (contact != null) 'contact': contact,
+          if (connectedAt != null) 'connectedAt': connectedAt,
           'phase': phase,
           if (link != null) 'link': link,
           'guests': [
@@ -49,6 +53,9 @@ class Calls {
   void clear() {
     timeout?.cancel();
     room = link = null;
+    contact = null;
+    connectedAt = null;
+    name = '';
     phase = 'idle';
     for (final timer in _guestExpiry.values) {
       timer.cancel();
@@ -108,6 +115,7 @@ class Calls {
         final url = await joinLink(group);
         if (room != null)
           throw const WebProblem(409, 'Another call is active.');
+        contact = account.history.callContact(chatId);
         room = group;
         name = chat['group_name'] as String? ?? chat['name'] as String;
         phase = 'ringing';
@@ -186,9 +194,14 @@ class Calls {
             await api.ftSessions(facetime: account.messaging!.ftClient);
         final match = sessions.where((x) => x.groupId == ringing).firstOrNull;
         if (room != null || match == null) return;
-        room = ringing;
-        name = match.members
+        final others = match.members
             .where((m) => !account.handles.contains(m.handle))
+            .toList();
+        if (others.length == 1) {
+          contact = account.history.callContact(others.single.handle);
+        }
+        room = ringing;
+        name = others
             .map((m) =>
                 m.nickname ??
                 m.handle.replaceFirst(RegExp('^(mailto:|tel:)'), ''))
@@ -198,6 +211,7 @@ class Calls {
       } else if (event is api.FTMessage_JoinEvent && event.guid == room) {
         if (phase != 'incoming') {
           timeout?.cancel();
+          connectedAt ??= DateTime.now().millisecondsSinceEpoch;
           phase = 'connected';
         }
       } else if ((event is api.FTMessage_Decline &&

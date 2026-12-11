@@ -15,6 +15,14 @@ async function check(browser, mobile) {
   page.setDefaultTimeout(7000);
   await page.context().grantPermissions(["microphone"], { origin: "https://obweb.test" });
   const errors = [];
+  await page.context().route("https://facetime.apple.com/**", route =>
+    route.fulfill({contentType:"text/html", body:"<title>Apple join fixture</title>"}));
+  const snapshot = async name => {
+    if (!process.env.OBWEB_SCREENSHOTS) return;
+    await page.evaluate(() => Promise.all(document.getAnimations()
+      .filter(a => a.effect.getTiming().iterations === 1).map(a => a.finished.catch(() => {}))));
+    await page.screenshot({path:path.join(process.env.OBWEB_SCREENSHOTS, name + (mobile ? "-mobile.png" : "-desktop.png"))});
+  };
   page.on("pageerror", (e) => errors.push(e.message));
   const people = [
     "Ariel Lane",
@@ -177,20 +185,24 @@ async function check(browser, mobile) {
         break;
       case "/api/action":
         actions.push(req.postDataJSON());
+        if (actions.at(-1).id === "dog") messages.find(m => m.id === "dog").reactions = [{sender:"me",icon:"❤️"}];
         result = { submitted: true };
         break;
       case "/api/call": {
-        const { action } = req.postDataJSON();
+        const { action, guest } = req.postDataJSON();
+        if (action === "admit") assert.equal(guest,"guest");
         callActions.push(action);
         result = {
           call:
-            action === "start"
+            action !== "end"
               ? {
                   id: "room",
                   name: chat.name,
+                  contact: chat,
+                  connectedAt: now - 65000,
                   phase: "connected",
                   link: "https://facetime.apple.com/join#fixture",
-                  guests: [{ id: "guest", name: "Me" }],
+                  guests: action === "start" ? [{ id: "guest", name: "Me" }] : [],
                 }
               : null,
         };
@@ -347,10 +359,28 @@ async function check(browser, mobile) {
   await at("chosen-effect").waitFor({ state: "hidden" });
   assert.deepEqual(sends, [{ text: "Celebrate", parent: "dog", effect: confetti }]);
   await row("dog").locator(".bubble").dispatchEvent("contextmenu");
+  assert.equal(await at("tapbacks").getByRole("button").count(),7);
+  assert.equal(await at("tapbacks").evaluate(node => getComputedStyle(node).animationName), mobile ? "none" : "lift");
+  await snapshot("tapback");
+  await page.mouse.click(3,3);
+  await at("message-sheet").waitFor({state:"hidden"});
+  await row("dog").locator(".bubble").dispatchEvent("contextmenu");
   await at("tapbacks").getByRole("button", { name: "Add ❤️" }).click();
   await at("message-sheet").waitFor({ state: "hidden" });
   assert.deepEqual(actions, [{ id: "dog", action: "react", icon: "❤️", enabled: true }]);
+  await row("dog").locator(".reaction-badge.own.added").waitFor();
+  await row("dog").locator(".reaction-badge").click();
+  assert.equal(await at("tapbacks").getByRole("button",{name:"Remove ❤️"}).getAttribute("aria-pressed"),"true");
+  await page.keyboard.press("Escape");
+  await at("message-sheet").waitFor({state:"hidden"});
+  messages.unshift({id:"fresh",time:Date.now(),sender:"Armando",text:"Hello!"});
+  await page.evaluate(() => loadHistory());
+  assert.equal(await row("fresh").locator(".arriving").count(),1);
+  assert.equal(await row("dog").locator(".reaction-badge.added").count(),0);
+  messages.shift();
+  await page.evaluate(() => loadHistory());
   await row("reply").locator(".bubble").dispatchEvent("contextmenu");
+  await snapshot("tapback-outgoing");
   await at("message-actions").getByRole("button", { name: "Edit", exact: true }).click();
   await at("edit-body").fill("Edited text");
   await at("edit-save").click();
@@ -365,12 +395,46 @@ async function check(browser, mobile) {
   ]);
   await at("video-call").click();
   assert.deepEqual(callActions, []);
-  await at("call-sheet").getByRole("button", { name: "Call", exact: true }).click();
-  await at("call-sheet").getByRole("link", { name: "Join in FaceTime" }).waitFor();
+  await snapshot("facetime");
+  const [child] = await Promise.all([page.waitForEvent("popup"),
+    at("call-sheet").getByRole("button", { name: "Call", exact: true }).click()]);
+  await child.waitForURL("https://facetime.apple.com/join#fixture");
+  assert(await child.evaluate(() => window.opener === null));
+  await at("call-sheet").getByRole("link", { name: "Show FaceTime" }).waitFor();
   assert.deepEqual(callActions, ["start"]);
+  await snapshot("facetime-guest");
+  await at("call-collapse").click();
+  await at("call-bar").getByText(/1 request to join/).waitFor();
+  await at("draft").fill("Still texting");
+  await at("call-bar").click();
+  await at("call-guests").getByRole("button",{name:"Admit"}).click();
+  await at("call-guests").getByRole("button",{name:"Admit"}).waitFor({state:"hidden"});
+  assert.match(await at("call-time").textContent(),/^\d\d:\d\d$/);
+  await at("call-collapse").click();
+  await snapshot("facetime-minimized");
+  await at("call-bar").click();
   await at("call-sheet").getByRole("button", { name: "End call" }).click();
   await at("call-sheet").waitFor({ state: "hidden" });
-  assert.deepEqual(callActions, ["start", "end"]);
+  await at("status").getByText(/Close the FaceTime window/).waitFor();
+  await child.close();
+  assert.deepEqual(callActions, ["start", "admit", "end"]);
+  assert.equal(await at("draft").inputValue(),"Still texting");
+  await at("draft").fill("");
+  await waitingForChange.fulfill({json:{revision:++revision,call:{
+    id:"room", name:chats[1].name, contact:chats[1], phase:"incoming",guests:[],
+    link:"https://facetime.apple.com.invalid/join#fixture"
+  }}});
+  await at("call-sheet").getByText("Incoming FaceTime").waitFor();
+  assert.equal(await at("call-sheet").getByRole("link").count(),0);
+  if (mobile) {
+    await page.evaluate(() => {window.open = () => null;});
+    await at("call-sheet").getByRole("button",{name:"Answer"}).click();
+    await at("call-sheet").getByRole("link",{name:"Join in FaceTime"}).waitFor();
+    await at("call-sheet").getByRole("button",{name:"End call"}).click();
+    assert.deepEqual(callActions.slice(-2), ["accept","end"]);
+  } else await at("call-sheet").getByRole("button",{name:"Decline"}).click();
+  await at("call-bar").waitFor({state:"hidden"});
+  assert.equal(await page.title(),"OpenBubbles · Web inbox");
   await at("attach").click();
   await at("attach-menu").getByRole("menuitem", { name: "#images" }).click();
   await at("library-search").fill("cat");

@@ -116,6 +116,23 @@ class History {
 
   List<Row> chats(int offset) => _chatRows(offset);
 
+  Row? callContact(String chatId) {
+    final chat = _chatRows(0, where: 'WHERE c.id=?', args: [chatId], limit: 1)
+        .firstOrNull;
+    if (chat == null) return null;
+    return {
+      for (final key in [
+        'id',
+        'name',
+        'members',
+        'photos',
+        'groupPhoto',
+        'portraitChoice'
+      ])
+        key: chat[key]
+    };
+  }
+
   List<Row> _chatRows(int offset,
           {String where = '', List<Object?> args = const [], int limit = 50}) =>
       db.select('''

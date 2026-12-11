@@ -429,6 +429,63 @@ $("voice-use").onclick = () => {
   queueFile(file, "voice");
 };
 
+// Only fixed paths are drawn. Custom emoji and message text stay text nodes.
+const tapbackArt = new Map([
+  ["❤️", ["heart", "M12 21.3C9.2 19.1 1 13.6 1 7.9 1 1.7 8.4.5 12 5.8 15.6.5 23 1.7 23 7.9c0 5.7-8.2 11.2-11 13.4Z"]],
+  ["👍", ["like", "M1 11q0-1.5 1.5-1.5H5q1.5 0 1.5 1.5v9q0 1.5-1.5 1.5H2.5Q1 21.5 1 20ZM8 10c2-2 4-4 4.5-7.5.3-2.5 4-1.5 4 2 0 1-.3 2.9-1 4h5c2 0 3.2 2.6 1.4 4 .9 1.2.5 2.7-.7 3.4.5 1.2 0 2.6-1.1 3.1.1 1.5-1.1 2.5-2.6 2.5H12L8 20Z"]],
+  ["👎", ["dislike"]],
+  ["😂", ["laugh"]],
+  ["‼️", ["emphasis", "M4 4a3 3 0 0 1 6 0l-1 10q-2 2-4 0ZM14 4a3 3 0 0 1 6 0l-1 10q-2 2-4 0ZM4 20a3 3 0 1 1 6 0 3 3 0 1 1-6 0M14 20a3 3 0 1 1 6 0 3 3 0 1 1-6 0"]],
+  ["❓", ["question", "M4 7C4 .2 20-2 20 7c0 5-5.6 5.2-5.6 7.2 0 2.7-5 2.7-5 0C9.4 9.4 15 10 15 7c0-2.8-5.4-2.6-6 .3C8.5 10 4 10 4 7ZM9.1 20a2.9 2.9 0 1 1 5.8 0 2.9 2.9 0 1 1-5.8 0"]],
+]);
+function pathIcon(d, fill) {
+  const svg = document.createElementNS("http://www.w3.org/2000/svg","svg");
+  const path = document.createElementNS(svg.namespaceURI,"path");
+  svg.setAttribute("viewBox","0 0 24 24");
+  svg.setAttribute("aria-hidden","true");
+  path.setAttribute("d",d);
+  path.setAttribute("fill",fill ? "currentColor" : "none");
+  if (!fill) {
+    path.setAttribute("stroke","currentColor");
+    path.setAttribute("stroke-width","1.75");
+    path.setAttribute("stroke-linecap","round");
+    path.setAttribute("stroke-linejoin","round");
+  }
+  svg.append(path);
+  return svg;
+}
+function tapbackIcon(icon) {
+  const art = tapbackArt.get(icon);
+  if (!art) return element("span","tap-icon",icon);
+  const span = element("span","tap-icon " + art[0]);
+  if (art[0] === "laugh") span.textContent = "HA\nHA";
+  else span.append(pathIcon(art[1] || tapbackArt.get("👍")[1], true));
+  return span;
+}
+const messageIcons = {
+  Reply:"M10 4 2 12l8 8v-5c6 0 9 1 12 5-1-8-4-11-12-11Z",
+  Copy:"M9 7h10q2 0 2 2v11q0 2-2 2H9q-2 0-2-2V9q0-2 2-2ZM4 17q-2 0-2-2V4q0-2 2-2h10q2 0 2 2",
+  "View thread":"M16 15H9l-5 3 1-4A7 7 0 0 1 3 9C3 0 19 0 19 9q0 4-3 6Zm-6 3q3 2 7 1l4 2-1-4q3-3 1-6",
+  Edit:"m4 15 12-12q2-2 4 0t0 4L8 19l-6 2Zm10-10 5 5",
+  "Undo Send":"M9 3 3 9l6 6M3 9h12a6 6 0 0 1 0 12h-4",
+};
+const actionSheet = $("message-sheet");
+actionSheet.onclick = e => {
+  if (e.target === actionSheet) actionSheet.close();
+};
+function placeActions(anchor, mine) {
+  const r = anchor.getBoundingClientRect();
+  actionSheet.style.setProperty("--top", "0px");
+  actionSheet.classList.toggle("outgoing", !!mine);
+  actionSheet.showModal();
+  anchor.parentElement.classList.add("action-source");
+  actionSheet.addEventListener("close", () => anchor.parentElement?.classList.remove("action-source"), {once:true});
+  actionSheet.scrollTop = 0;
+  const edge = mine ? innerWidth - r.right : r.left;
+  actionSheet.style.setProperty("--edge", Math.max(0, Math.min(edge - 14, innerWidth - actionSheet.offsetWidth)) + "px");
+  actionSheet.style.setProperty("--top", Math.max(0, Math.min(r.top - $("action-text").offsetTop, innerHeight - actionSheet.offsetHeight)) + "px");
+}
+
 let actionRow,
   actionChat,
   actionPending = false,
@@ -443,26 +500,28 @@ function decorateMessage(row, li, bubble, openingUnread) {
   }
   const more = element("button", "message-more", "•••");
   more.setAttribute("aria-label", "Message actions");
-  more.onclick = () => openMessageActions(row);
+  more.onclick = () => openMessageActions(row, bubble);
   li.querySelector(".bubble-line").append(more);
   bubble.oncontextmenu = (e) => {
     e.preventDefault();
-    openMessageActions(row);
+    openMessageActions(row, bubble);
   };
   bubble.ondblclick = event => {
     if (event.target.closest("button, audio, video, a") || bubble.inert) return;
-    openMessageActions(row);
+    openMessageActions(row, bubble);
   };
   if (row.reactions?.length) {
     const counts = new Map();
     for (const { icon } of row.reactions) counts.set(icon, (counts.get(icon) || 0) + 1);
-    const reactions = element(
-      "button",
-      "reaction-badge",
-      [...counts].map(([icon, n]) => icon + (n > 1 ? " " + n : "")).join(" "),
-    );
-    reactions.setAttribute("aria-label", "Tapbacks " + reactions.textContent);
-    reactions.onclick = () => openMessageActions(row);
+    const reactions = element("button", "reaction-badge");
+    reactions.setAttribute("aria-label", "Tapbacks " + [...counts].map(([icon,n]) => icon + " " + n).join(" "));
+    for (const [icon,n] of [...counts].slice(0,3)) {
+      reactions.append(tapbackIcon(icon));
+      if (n > 1) reactions.append(String(n));
+    }
+    if (counts.size > 3) reactions.append("+" + (counts.size-3));
+    reactions.classList.toggle("own", row.reactions.some(r => cleanHandles().includes(r.sender)));
+    reactions.onclick = () => openMessageActions(row, bubble);
     li.querySelector(".bubble-line").append(reactions);
     li.classList.add("reacted");
   }
@@ -477,20 +536,21 @@ function decorateMessage(row, li, bubble, openingUnread) {
     li.append(button);
   }
 }
-function openMessageActions(row) {
+function openMessageActions(row, bubble) {
   if (actionPending) return;
   actionRow = row;
   actionChat = active;
-  $("action-text").textContent = effectFor(row.effect)?.name === "Invisible Ink" ? "Invisible ink" : row.text;
+  $("action-text").textContent = effectFor(row.effect)?.name === "Invisible Ink" ? "Invisible ink" : row.text || row.files?.[0]?.name || "Attachment";
   $("action-error").textContent = "";
   $("edit-fields").hidden = true;
   const mine = row.reactions?.find(r => cleanHandles().includes(r.sender));
-  const icons = new Set(["❤️", "👍", "👎", "😂", "‼️", "❓"]);
+  const icons = new Set(tapbackArt.keys());
   if (mine?.icon) icons.add(mine.icon);
   $("tapbacks").replaceChildren(
     ...Array.from(icons, (icon) => {
       const on = mine?.icon === icon;
-      const b = element("button", "", icon);
+      const b = element("button");
+      b.append(tapbackIcon(icon));
       b.setAttribute("aria-pressed", String(!!on));
       b.setAttribute("aria-label", (on ? "Remove " : "Add ") + icon);
       b.onclick = () => reactWith(icon);
@@ -504,7 +564,8 @@ function openMessageActions(row) {
   const actions = $("message-actions");
   actions.replaceChildren();
   function add(name, fn) {
-    const b = element("button", "", name);
+    const b = element("button", name === "Undo Send" ? "destructive" : "", name);
+    b.append(pathIcon(messageIcons[name]));
     b.onclick = fn;
     actions.append(b);
   }
@@ -543,7 +604,7 @@ function openMessageActions(row) {
         if (confirm("Unsend this message for everyone?")) submitAction({ action: "unsend" });
       });
   }
-  $("message-sheet").showModal();
+  placeActions(bubble, row.mine);
 }
 function cleanHandles() {
   return session?.handles || [];
@@ -694,108 +755,167 @@ function resetFeatures() {
   $("edit-body").value = "";
 }
 
-let currentCall = null,
-  callTarget = null,
-  callPending = false;
+const inboxTitle = document.title, callSheet = $("call-sheet");
+let currentCall = null, callTarget, callPending, callWindow, callClock;
 function resetCall() {
-  currentCall = callTarget = null;
-  $("call-sheet").close();
-  $("video-call").hidden = true;
-  $("call-label").textContent = $("call-error").textContent = "";
-  $("call-actions").replaceChildren();
-  $("call-guests").replaceChildren();
+  clearInterval(callClock);
+  currentCall = callTarget = callWindow = callPending = null;
+  document.title = inboxTitle;
+  callSheet.close();
+  $("video-call").hidden = $("call-bar").hidden = true;
+  for (const id of ["call-title","call-label","call-avatar","call-help","call-guests","call-error","call-actions","call-time","call-summary","call-duration"])
+    $(id).replaceChildren();
+}
+function tickCall() {
+  const elapsed = Math.max(0, Math.floor((Date.now() - currentCall.connectedAt) / 1000));
+  const minutes = Math.floor(elapsed / 60);
+  const time = [minutes % 60, elapsed % 60].map(n => String(n).padStart(2,"0")).join(":");
+  $("call-time").textContent = $("call-duration").textContent = minutes >= 60 ? Math.floor(minutes / 60) + ":" + time : time;
 }
 function updateCall(call) {
   if (JSON.stringify(currentCall) === JSON.stringify(call || null)) return;
-  const prompt =
-    call &&
-    ((call.phase === "incoming" && currentCall?.id !== call.id) ||
-      call.guests?.length > (currentCall?.guests?.length || 0));
-  const ended = currentCall && !call;
-  currentCall = call || null;
-  if (ended) {
-    $("call-sheet").close();
-    status("FaceTime call ended.");
-  } else if (prompt || $("call-sheet").open) {
-    renderCall();
-    if (prompt && !$("call-sheet").open) $("call-sheet").showModal();
+  if (!call) {
+    const stillOpen = callWindow && !callWindow.closed;
+    resetCall();
+    $("video-call").hidden = !active;
+    status(stillOpen ? "Call ended. Close the FaceTime window." : "FaceTime call ended.");
+    return;
   }
+  const changed = currentCall?.id !== call.id;
+  const prompt = (changed && call.phase === "incoming") ||
+    call.guests?.some(g => changed || !currentCall.guests?.some(old => old.id === g.id));
+  if (changed) {
+    callWindow = null;
+    $("call-error").textContent = "";
+  }
+  currentCall = call;
+  callTarget = call.contact || {name: call.name || "FaceTime caller"};
+  clearInterval(callClock);
+  if (call.connectedAt) {
+    tickCall();
+    callClock = setInterval(tickCall, 1000);
+  } else $("call-time").textContent = $("call-duration").textContent = "";
+  renderCall();
+  if (prompt && !callSheet.open) callSheet.showModal();
+}
+function joinURL(call) {
+  if (!call?.link) return;
+  try {
+    const u = new URL(call.link);
+    if (u.origin === "https://facetime.apple.com" && u.pathname === "/join" &&
+        u.hash && !u.username && !u.password) return u.href;
+  } catch {}
 }
 async function callAction(action, guest) {
   if (callPending) return;
-  const chat = callTarget,
-    current = session;
-  callPending = true;
-  renderCall();
+  const current = session, id = currentCall?.id;
+  callPending = action;
   $("call-error").textContent = "";
+  renderCall();
+  // Reserve the companion window during the click, before awaiting Apple's link.
+  let child;
   try {
-    const result = await request("api/call?" + new URLSearchParams({ chat: chat?.id || "" }), {
-      method: "POST",
-      body: JSON.stringify({ action, id: currentCall?.id, guest }),
+    if (action === "start" || action === "accept") {
+      child = window.open("about:blank", "_blank", "popup,width=520,height=680");
+      if (child) {
+        child.opener = null;
+        child.document.title = "Opening FaceTime…";
+        child.document.body.textContent = "Connecting to FaceTime…";
+      }
+    }
+    const result = await request("api/call?" + new URLSearchParams({chat:callTarget?.id || ""}), {
+      method: "POST", body: JSON.stringify({action, id, guest}),
     });
-    if (session === current) updateCall(result.call);
+    if (session !== current) return;
+    updateCall(result.call);
+    const url = joinURL(result.call);
+    if (url && child && !child.closed) {
+      child.location.replace(url);
+      callWindow = child;
+      child = null;
+    }
   } catch (e) {
-    if (session === current) $("call-error").textContent = e.message;
+    if (session === current && callTarget) {
+      $("call-error").textContent = e.message;
+      if (!callSheet.open) callSheet.showModal();
+    }
   } finally {
-    callPending = false;
-    if (session === current) renderCall();
+    child?.close();
+    if (session === current) {
+      callPending = null;
+      if (currentCall || callSheet.open) renderCall();
+    }
   }
 }
 function renderCall() {
-  const call = currentCall,
-    name = call?.name || callTarget?.name || "";
-  $("call-label").textContent =
-    (call
-      ? {
-          incoming: "Incoming FaceTime call from ",
-          ringing: "Calling ",
-          joining: "Joining ",
-          connected: "FaceTime with ",
-        }[call.phase] || "FaceTime with "
-      : "Start a FaceTime call with ") +
-    name +
-    (call ? "" : "?");
-  const actions = $("call-actions"),
-    guests = $("call-guests");
+  const call = currentCall, name = callTarget.name, incoming = call?.phase === "incoming";
+  const phase = !call ? (callPending ? "Connecting…" : "FaceTime Video") :
+    ({incoming:"Incoming FaceTime", ringing:"Calling…", joining:"Joining FaceTime…", connected:"FaceTime"})[call.phase] || "FaceTime";
+  const waiting = call?.guests?.length;
+  const summary = waiting ? (waiting === 1 ? "1 request to join" : waiting + " requests to join") : phase;
+  $("call-bar").hidden = !call;
+  $("call-collapse").hidden = !call;
+  if (call) {
+    $("call-summary").textContent = name + " · " + summary;
+    document.title = summary + " · OpenBubbles";
+  }
+  fillAvatar($("call-avatar"), callTarget);
+  $("call-title").textContent = name;
+  $("call-label").textContent = phase;
+  const opened = callWindow && !callWindow.closed;
+  $("call-help").textContent = !call || incoming ? "Video opens in a separate FaceTime window." :
+    waiting ? "Only admit people you recognize." :
+    opened ? "Camera and microphone controls are in the FaceTime window." :
+    "Choose Join in FaceTime, then approve your request here.";
+  const actions = $("call-actions"), guests = $("call-guests");
   actions.replaceChildren();
   guests.replaceChildren();
-  function button(parent, label, fn, primary = false) {
-    const b = element("button", primary ? "primary" : "", label);
-    b.disabled = callPending;
+  function button(parent, label, fn, style) {
+    const b = element("button", style, label);
+    b.disabled = !!callPending;
     b.onclick = fn;
     parent.append(b);
   }
   if (!call) {
-    button(actions, "Cancel", () => $("call-sheet").close());
-    button(actions, "Call", () => callAction("start"), true);
+    button(actions, "Cancel", () => callSheet.close());
+    button(actions, "Call", () => callAction("start"), "call-go");
     return;
   }
-  button(actions, call.phase === "incoming" ? "Decline" : "End call", () => callAction("end"));
-  if (call.phase === "incoming") button(actions, "Answer", () => callAction("accept"), true);
-  if (call.link) {
-    const u = new URL(call.link);
-    if (u.origin === "https://facetime.apple.com" && u.pathname === "/join") {
-      const a = element("a", "link", "Join in FaceTime");
-      a.target = "_blank";
-      a.rel = "noopener noreferrer";
-      a.href = u.href;
-      actions.append(a);
-    }
+  button(actions, incoming ? "Decline" : "End call", () => callAction("end"), "call-end");
+  if (incoming) button(actions, "Answer", () => callAction("accept"), "call-go");
+  const url = joinURL(call);
+  if (url) {
+    const a = element("a", "call-go", opened ? "Show FaceTime" : "Join in FaceTime");
+    a.target = "_blank";
+    a.rel = "noopener noreferrer";
+    a.href = url;
+    a.onclick = event => {
+      if (!callWindow || callWindow.closed) return;
+      event.preventDefault();
+      callWindow.focus();
+    };
+    actions.append(a);
   }
   for (const guest of call.guests || []) {
     const div = element("div", "call-guest");
-    div.append(element("span", "", guest.name + " wants to join"));
+    div.append(element("span", "", (guest.name || "Guest") + " wants to join"));
     button(div, "Deny", () => callAction("deny", guest.id));
-    button(div, "Admit", () => callAction("admit", guest.id), true);
+    button(div, "Admit", () => callAction("admit", guest.id), "call-go");
     guests.append(div);
   }
 }
-$("video-call").onclick = () => {
-  callTarget = active;
+$("video-call").onclick = $("call-bar").onclick = () => {
+  if (!currentCall && !callPending) callTarget = active;
   $("call-error").textContent = "";
   renderCall();
-  $("call-sheet").showModal();
+  callSheet.showModal();
 };
+window.addEventListener("focus", () => {
+  if (callWindow?.closed && currentCall) {
+    callWindow = null;
+    renderCall();
+  }
+});
 
 let archiveVersion = 0, archiveTimer, archiveOffset = 0;
 const archiveSheet = $("unmatched-sheet");
