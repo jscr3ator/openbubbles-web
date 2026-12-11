@@ -74,6 +74,8 @@ async function loadPreview(item) {
     img.src = item.url;
     await img.decode();
     if (controller.signal.aborted) return;
+    // Give the bubble a definite width before it measures its contents.
+    img.style.setProperty("--photo-width", Math.min(img.naturalWidth, 310 * img.naturalWidth / img.naturalHeight) + "px");
     const pane = button.closest("#thread-rows") || $("history");
     const atBottom = pane.scrollTop + pane.clientHeight >= pane.scrollHeight - 40;
     item.image = img;

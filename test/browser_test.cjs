@@ -817,6 +817,8 @@ async function check(browser, mobile) {
   await page.evaluate(() => loadHistory(0,true));
   const photo = row("photo").locator("img");
   await photo.waitFor();
+  assert(await photo.evaluate(img => img.clientWidth === img.parentElement.clientWidth &&
+    img.clientWidth === img.closest(".bubble-line").clientWidth), "Photo and Tapback share the same edge");
   await holdMessage(photo);
   assert(await at("media-viewer").isHidden());
   await at("action-text").locator("img").waitFor();
