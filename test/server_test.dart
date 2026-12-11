@@ -13,6 +13,7 @@ Future<void> main() async {
   await gif.writeAsBytes(
       base64Decode('R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw=='));
   await other.writeAsString('<html>example</html>');
+  String? uploadEffect, uploadKind;
   final changed = Completer<int>();
   final server = await serveInbox(
     key: key,
@@ -24,6 +25,22 @@ Future<void> main() async {
     contacts: (q) => [
       {'name': 'Test contact', 'address': 'tel:+12345678901'}
     ],
+    thread: (chat, root, offset) => chat == 'chat+1' && root == 'original'
+        ? [
+            {'text': 'root'}
+          ]
+        : [],
+    library: (kind, search, offset) => [
+      {'kind': kind}
+    ],
+    messageAction: (chat, data) async {
+      if (chat != 'chat+1') throw const WebProblem(404, 'Unknown');
+    },
+    callAction: (chat, data) async => {'call': null},
+    setReadReceipts: (on) {},
+    signal: (chat, data) async {},
+    movePin: (chat, before) {},
+    newConversation: (addresses) async => {'count': addresses.length},
     changes: (previous) async => previous == 1 ? changed.future : 1,
     accountStatus: () => {'stage': 'hardware'},
     setup: (data) async => {'stage': 'account'},
@@ -46,12 +63,15 @@ Future<void> main() async {
     locate: (id, parent) => id == 'chat+1' && parent == 'original'
         ? 50
         : throw const WebProblem(404, 'Missing'),
-    sendFile: (id, name, mime, parent, bytes) async {
+    sendFile: (id, name, mime, parent, bytes, effect, kind) async {
+      uploadEffect = effect;
+      uploadKind = kind;
       final data = await bytes.expand((chunk) => chunk).toList();
       if (id != 'chat+1' || name != 'test.bin' || data.length != 3)
         throw StateError('Invalid upload');
     },
-    enqueue: (id, text, parent) async => queue.add('$id $text'),
+    enqueue: (id, text, parent, effect) async =>
+        queue.add('$id $text ${effect ?? ""}'),
   );
   final client = HttpClient();
   Future<(int, String)> call(String path, {String? auth, String? body}) async {
@@ -119,6 +139,76 @@ Future<void> main() async {
                 .$1 ==
             400,
         'Invalid file name');
+    const effect = 'com.apple.messages.effect.CKConfettiEffect';
+    check(
+        (await call(path,
+                        auth: key,
+                        body: jsonEncode({'text': 'party', 'effect': effect})))
+                    .$1 ==
+                202 &&
+            queue.last.endsWith(effect),
+        'Native effect passed to sender');
+    check(
+        (await call(path, auth: key, body: '{"text":"bad","effect":"invalid"}'))
+                .$1 ==
+            400,
+        'Unknown effects rejected');
+    check(
+        (await call('$upload&effect=$effect&kind=sticker',
+                        auth: key, body: 'abc'))
+                    .$1 ==
+                202 &&
+            uploadEffect == effect &&
+            uploadKind == 'sticker',
+        'Effect and sticker kind passed to upload');
+    for (final route in [
+      '/api/thread?chat=chat%2B1&root=original',
+      '/api/library?kind=gif'
+    ]) {
+      check(
+          (await call(route)).$1 == 401 &&
+              (await call(route, auth: key)).$1 == 200,
+          'Private feature route $route');
+    }
+    check(
+        (await call('/api/action?chat=chat%2B1', body: '{}')).$1 == 401 &&
+            (await call('/api/action?chat=chat%2B1', auth: key, body: '{}'))
+                    .$1 ==
+                200,
+        'Private message action');
+    check((await call('/api/attachment?id=other&audio=1', auth: key)).$1 == 415,
+        'Audio preview content validation');
+    for (final route in [
+      '/api/gifs?q=test',
+      '/api/gif?id=unknown',
+      '/api/portrait?id=unknown'
+    ]) {
+      check((await call(route)).$1 == 401, 'Authenticated media $route');
+    }
+    check(
+        (await call('/api/gif?id=unknown', auth: key)).$1 == 404 &&
+            (await call('/api/gifs?q=', auth: key)).$1 == 400,
+        'Reject invalid GIF download or empty search');
+    for (final route in [
+      '/api/call?chat=test',
+      '/api/read-receipts',
+      '/api/signal?chat=test',
+      '/api/move-pin?chat=test'
+    ]) {
+      check((await call(route, body: '{}')).$1 == 401,
+          'Authenticated control $route');
+    }
+    check(
+        (await call('/api/chats',
+                    auth: key, body: '{"recipients":["a@b.co","b@c.co"]}'))
+                .$2 ==
+            '{"count":2}',
+        'Group recipients passed to transport');
+    check(
+        (await call('/api/chats', auth: key, body: '{"recipients":[true]}'))
+                .$1 ==
+            400,
+        'Group recipient type checked');
     const pin = '/api/pin?chat=chat%2B1';
     check(
         (await call(pin, body: '{"pinned":true}')).$1 == 401 &&
@@ -159,7 +249,7 @@ Future<void> main() async {
     check((await call(path, auth: key)).$1 == 403, 'Locked read');
     check((await call(path, auth: key, body: '{"text":"blocked"}')).$1 == 403,
         'Locked write');
-    check(queue.length == 1 && queue.single == 'chat+1 hi',
+    check(queue.length == 2 && queue.first == 'chat+1 hi ',
         'Only accepted send reached queue');
     print('Web host checks passed.');
   } finally {

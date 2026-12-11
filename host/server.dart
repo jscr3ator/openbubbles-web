@@ -2,8 +2,31 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'media.dart';
+import 'gifs.dart';
 
 typedef Row = Map<String, Object?>;
+
+const messageEffects = {
+  'com.apple.MobileSMS.expressivesend.impact',
+  'com.apple.MobileSMS.expressivesend.loud',
+  'com.apple.MobileSMS.expressivesend.gentle',
+  'com.apple.MobileSMS.expressivesend.invisibleink',
+  'com.apple.messages.effect.CKEchoEffect',
+  'com.apple.messages.effect.CKSpotlightEffect',
+  'com.apple.messages.effect.CKHappyBirthdayEffect',
+  'com.apple.messages.effect.CKConfettiEffect',
+  'com.apple.messages.effect.CKHeartEffect',
+  'com.apple.messages.effect.CKLasersEffect',
+  'com.apple.messages.effect.CKFireworksEffect',
+  'com.apple.messages.effect.CKSparklesEffect',
+  'com.apple.messages.effect.CKShootingStarEffect'
+};
+String? checkedEffect(Object? value) {
+  if (value == null) return null;
+  if (value is! String || !messageEffects.contains(value))
+    throw const WebProblem(400, 'Unknown message effect.');
+  return value;
+}
 
 class WebProblem implements Exception {
   final int status;
@@ -15,6 +38,9 @@ class WebProblem implements Exception {
 const assets = {
   '/': ('index.html', 'text/html'),
   '/app.css': ('app.css', 'text/css'),
+  '/features.css': ('features.css', 'text/css'),
+  '/effects.js': ('effects.js', 'application/javascript'),
+  '/features.js': ('features.js', 'application/javascript'),
   '/media.js': ('media.js', 'application/javascript'),
   '/media.css': ('media.css', 'text/css'),
   '/app.js': ('app.js', 'application/javascript'),
@@ -26,20 +52,31 @@ Future<HttpServer> serveInbox({
   required void Function() checkAccess,
   required Future<List<Row>> Function(int offset) chats,
   required Future<List<Row>> Function(String chat, int offset) messages,
-  required Future<void> Function(String chat, String text, String? parent)
+  required Future<void> Function(
+          String chat, String text, String? parent, String? effect)
       enqueue,
   required Row Function() accountStatus,
   required Future<Row> Function(Map body) setup,
   required Future<Row> Function(String address) newChat,
   Future<Row> Function(Map body)? sync,
   Future<File> Function(String record)? attachment,
+  Row? Function(String hash)? portrait,
   Future<int> Function(int? previous)? changes,
   void Function(String chat, bool pinned)? setPinned,
+  void Function(String chat, String before)? movePin,
   List<Row> Function(String term)? contacts,
   int Function(String chat, String id)? locate,
   Future<void> Function(String chat, String name, String mime, String? parent,
-          Stream<List<int>> bytes)?
+          Stream<List<int>> bytes, String? effect, String? kind)?
       sendFile,
+  List<Row> Function(String chat, String root, int offset)? thread,
+  List<Row> Function(String kind, String search, int offset)? library,
+  Future<void> Function(String chat, Map data)? messageAction,
+  Future<Row> Function(String, Map)? callAction,
+  Row? Function()? callStatus,
+  Future<Row> Function(List<String>)? newConversation,
+  Future<void> Function(String chat, Map data)? signal,
+  void Function(bool)? setReadReceipts,
   int port = 8741,
 }) async {
   if (!RegExp(r'^[A-Za-z0-9_-]{32,128}$').hasMatch(key)) {
@@ -47,6 +84,7 @@ Future<HttpServer> serveInbox({
   }
   final server = await HttpServer.bind(InternetAddress.loopbackIPv4, port);
   server.idleTimeout = const Duration(seconds: 15);
+  final gifs = GifSearch();
   server.listen((request) async {
     final response = request.response;
     response.headers
@@ -54,7 +92,7 @@ Future<HttpServer> serveInbox({
       ..set('X-Content-Type-Options', 'nosniff')
       ..set('Referrer-Policy', 'no-referrer')
       ..set('Content-Security-Policy',
-          "default-src 'none'; style-src 'self'; script-src 'self'; connect-src 'self'; img-src 'self' blob: data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'");
+          "default-src 'none'; style-src 'self'; script-src 'self'; connect-src 'self'; img-src 'self' blob: data:; media-src blob: 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'");
     try {
       final path = request.uri.path;
       final asset = assets[path];
@@ -77,6 +115,23 @@ Future<HttpServer> serveInbox({
       if (offset == null || offset < 0 || offset > 0x7fffffff) {
         throw const WebProblem(400, 'Invalid page offset.');
       }
+      if (path == '/api/gif' && request.method == 'GET') {
+        final image = await gifs.image(request.uri.queryParameters['id'] ?? '',
+            request.uri.queryParameters['preview'] == '1');
+        response.headers.contentType = ContentType.parse(image.$1);
+        response.add(image.$2);
+        return;
+      }
+      if (path == '/api/portrait' &&
+          request.method == 'GET' &&
+          portrait != null) {
+        final row = portrait(request.uri.queryParameters['id'] ?? '');
+        if (row == null)
+          throw const WebProblem(404, 'Contact photo unavailable.');
+        response.headers.contentType = ContentType.parse(row['mime'] as String);
+        response.add(row['data'] as List<int>);
+        return;
+      }
       if (path == '/api/attachment' &&
           request.method == 'GET' &&
           attachment != null) {
@@ -85,6 +140,9 @@ Future<HttpServer> serveInbox({
           final preview = await imagePreview(file);
           file = preview.$1;
           response.headers.contentType = ContentType.parse(preview.$2);
+        } else if (request.uri.queryParameters['audio'] == '1') {
+          file = await audioPreview(file);
+          response.headers.contentType = ContentType('audio', 'mp4');
         } else {
           response.headers.contentType = ContentType.binary;
           response.headers.set('Content-Disposition', 'attachment');
@@ -103,6 +161,41 @@ Future<HttpServer> serveInbox({
           request.method == 'POST' &&
           sync != null) {
         result = await sync(await readBody(request));
+      } else if (path == '/api/thread' &&
+          request.method == 'GET' &&
+          thread != null &&
+          chat.isNotEmpty) {
+        result =
+            thread(chat, request.uri.queryParameters['root'] ?? '', offset);
+      } else if (path == '/api/gifs' && request.method == 'GET') {
+        result =
+            await gifs.search(request.uri.queryParameters['q'] ?? '', offset);
+      } else if (path == '/api/library' &&
+          request.method == 'GET' &&
+          library != null) {
+        final kind = request.uri.queryParameters['kind'],
+            search = request.uri.queryParameters['q'] ?? '';
+        if (!{'gif', 'sticker', 'photo'}.contains(kind) || search.length > 200)
+          throw const WebProblem(400, 'Invalid media search.');
+        result = library(kind!, search, offset);
+      } else if (path == '/api/action' &&
+          request.method == 'POST' &&
+          messageAction != null &&
+          chat.isNotEmpty) {
+        final data = await readBody(request);
+        checkAccess();
+        await messageAction(chat, data);
+        result = {'submitted': true};
+      } else if (path == '/api/move-pin' &&
+          request.method == 'POST' &&
+          movePin != null &&
+          chat.isNotEmpty) {
+        final before = (await readBody(request))['before'];
+        if (before is! String || before.isEmpty)
+          throw const WebProblem(400, 'Choose a pinned conversation.');
+        checkAccess();
+        movePin(chat, before);
+        result = {'moved': true};
       } else if (path == '/api/pin' &&
           request.method == 'POST' &&
           chat.isNotEmpty &&
@@ -117,18 +210,53 @@ Future<HttpServer> serveInbox({
           contacts != null) {
         final q = (request.uri.queryParameters['q'] ?? '').trim();
         result = q.isEmpty || q.length > 254 ? [] : contacts(q);
+      } else if (path == '/api/signal' &&
+          request.method == 'POST' &&
+          chat.isNotEmpty &&
+          signal != null) {
+        final data = await readBody(request);
+        checkAccess();
+        await signal(chat, data);
+        result = {'ok': true};
+      } else if (path == '/api/read-receipts' &&
+          request.method == 'POST' &&
+          setReadReceipts != null) {
+        final on = (await readBody(request))['on'];
+        if (on is! bool)
+          throw const WebProblem(400, 'Choose a read receipt setting.');
+        checkAccess();
+        setReadReceipts(on);
+        result = {'on': on};
+      } else if (path == '/api/call' &&
+          request.method == 'POST' &&
+          callAction != null) {
+        final body = await readBody(request);
+        checkAccess();
+        result = await callAction(chat, body);
       } else if (path == '/api/changes' &&
           request.method == 'GET' &&
           changes != null) {
         result = {
           'revision': await changes(
-              int.tryParse(request.uri.queryParameters['since'] ?? ''))
+              int.tryParse(request.uri.queryParameters['since'] ?? '')),
+          if (callStatus != null) 'call': callStatus(),
         };
       } else if (path == '/api/chats' && request.method == 'POST') {
-        final address = (await readBody(request))['address'];
-        if (address is! String || address.length > 254)
-          throw const WebProblem(400, 'Invalid recipient.');
-        result = await newChat(address.trim());
+        final data = await readBody(request);
+        final address = data['address'], recipients = data['recipients'];
+        checkAccess();
+        if (recipients != null && newConversation != null) {
+          if (recipients is! List ||
+              recipients.isEmpty ||
+              recipients.length > 32 ||
+              recipients.any((a) => a is! String || a.length > 254))
+            throw const WebProblem(400, 'Invalid group recipients.');
+          result = await newConversation(List<String>.from(recipients));
+        } else {
+          if (address is! String || address.length > 254)
+            throw const WebProblem(400, 'Invalid recipient.');
+          result = await newChat(address.trim());
+        }
       } else if (path == '/api/chats' && request.method == 'GET') {
         result = await chats(offset);
       } else if (path == '/api/locate' &&
@@ -144,6 +272,10 @@ Future<HttpServer> serveInbox({
           sendFile != null) {
         final name = request.uri.queryParameters['name'] ?? '';
         final parent = request.uri.queryParameters['parent'];
+        final effect = checkedEffect(request.uri.queryParameters['effect']);
+        final kind = request.uri.queryParameters['kind'];
+        if (kind != null && !{'voice', 'sticker'}.contains(kind))
+          throw const WebProblem(400, 'Unknown attachment type.');
         if (name.isEmpty ||
             name.length > 255 ||
             RegExp(r'[\x00-\x1f\x7f/\\]').hasMatch(name) ||
@@ -165,7 +297,9 @@ Future<HttpServer> serveInbox({
             name,
             request.headers.contentType?.mimeType ?? 'application/octet-stream',
             parent,
-            bytes);
+            bytes,
+            effect,
+            kind);
         response.statusCode = 202;
         result = {'queued': true};
       } else if (path == '/api/messages' &&
@@ -183,7 +317,8 @@ Future<HttpServer> serveInbox({
           throw const WebProblem(400, 'Enter 1–8000 characters.');
         }
         checkAccess();
-        await enqueue(chat, text, parent as String?);
+        await enqueue(
+            chat, text, parent as String?, checkedEffect(body['effect']));
         response.statusCode = 202;
         result = {'queued': true};
       } else {

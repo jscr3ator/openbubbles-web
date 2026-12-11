@@ -58,10 +58,22 @@ Future<void> main() async {
     setup: account.setup,
     sync: account.cloud.action,
     changes: history.changes,
+    callAction: account.calls.action,
+    callStatus: () => account.calls.status,
     setPinned: history.setPinned,
+    movePin: history.movePin,
     contacts: history.contacts,
+    thread: history.thread,
+    library: history.library,
+    messageAction: account.action,
     attachment: account.cloud.download,
+    portrait: (hash) => history.db.select(
+        'SELECT mime,data FROM portrait WHERE hash=?', [hash]).firstOrNull,
     newChat: account.newChat,
+    newConversation: account.newConversation,
+    signal: account.signal,
+    setReadReceipts: (on) =>
+        history.setPreference('read-receipts', on.toString()),
     checkAccess: () {
       if (account.stage != 'ready')
         throw const WebProblem(409, 'Complete Apple Account setup first.');

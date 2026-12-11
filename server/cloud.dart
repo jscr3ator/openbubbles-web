@@ -71,13 +71,41 @@ class CloudSync {
               state: account.messaging!.anisette,
               tokenProvider: provider,
               config: account.messaging!.osConfig);
-          final names = await fetchContacts(headers);
+          final names = await fetchContacts(headers,
+              hasCard: (url, tag) => db.select(
+                  'SELECT 1 FROM vcard_etag WHERE url=? AND tag=?',
+                  [url, tag]).isNotEmpty,
+              savedCard: (url, tag) => db.execute(
+                  'INSERT OR REPLACE INTO vcard_etag VALUES(?,?)', [url, tag]),
+              savePhoto: (addresses, bytes) => transaction(() {
+                    final hash =
+                        bytes == null ? null : sha256.convert(bytes).toString();
+                    if (bytes != null)
+                      db.execute('INSERT OR IGNORE INTO portrait VALUES(?,?,?)',
+                          [hash, portraitMime(bytes), bytes]);
+                    for (final address in addresses) {
+                      if (hash != null) {
+                        db.execute(
+                            'INSERT OR REPLACE INTO contact_portrait VALUES(?,?)',
+                            [address, hash]);
+                      } else {
+                        db.execute(
+                            'DELETE FROM contact_portrait WHERE address=?',
+                            [address]);
+                      }
+                    }
+                  }));
+
           transaction(() {
             db.execute('DELETE FROM contact');
             for (final e in names.entries) {
               db.execute('INSERT OR REPLACE INTO contact VALUES(?,?)',
                   [e.key, e.value]);
             }
+            db.execute(
+                'DELETE FROM contact_portrait WHERE address NOT IN (SELECT address FROM contact)');
+            db.execute(
+                'DELETE FROM portrait WHERE hash NOT IN (SELECT hash FROM contact_portrait)');
           });
         } catch (_) {
           contactError = 'iCloud Contacts unavailable.';
@@ -154,6 +182,9 @@ class CloudSync {
               m.totalBytes,
               m.mimeType
             ]);
+        if (m.isSticker)
+          db.execute("INSERT OR REPLACE INTO media_kind VALUES(?, 'sticker')",
+              [record]);
       });
       await pages<api.CloudMessage>(
           'Messages',
@@ -174,6 +205,10 @@ class CloudSync {
   }
 
   void transaction(void Function() apply) {
+    if (!db.autocommit) {
+      apply();
+      return;
+    }
     db.execute('BEGIN IMMEDIATE');
     try {
       apply();
@@ -189,7 +224,8 @@ class CloudSync {
       Future<(Uint8List, Map<String, T?>, int)> Function(Uint8List?) fetch,
       void Function(String, T) apply) async {
     phase = 'Syncing ${name.toLowerCase()}';
-    final key = 'cursor-$name';
+    // New cursors replay existing history once to recover effect, reaction and sticker metadata.
+    final key = name == 'Conversations' ? 'cursor-$name' : 'cursor-v2-$name';
     var cursor = account.history.preference(key);
     while (true) {
       final (next, changes, state) =
@@ -249,6 +285,36 @@ class CloudSync {
     }
     final id = rows.first['chat_id'] as String;
     final proto = api.decodeMessageproto(wrapped: m.msgProto);
+    final time = m.time ~/ 1000000 + 978307200000;
+    final mine = (m.flags.bits() & 4) != 0;
+    final sender =
+        address(mine && m.sender.isEmpty ? m.destinationCallerId : m.sender);
+    final type = proto.associatedMessageType ?? 0;
+    final target = proto.associatedMessageGuid;
+    if (target != null &&
+        ((type >= 2000 && type <= 2006) || (type >= 3000 && type <= 3006))) {
+      final index = type % 1000;
+      final icon = index == 6
+          ? (m.msgProto4 == null
+              ? null
+              : api
+                  .decodeMessageproto4(wrapped: m.msgProto4!)
+                  .associatedMessageEmoji)
+          : Account.reactions.keys.elementAt(index);
+      final prefix = RegExp(r'^p:(\d+)/').firstMatch(target);
+      final guid = prefix == null ? target : target.substring(prefix.end);
+      if (icon != null || type >= 3000)
+        account.history.react(
+            id,
+            guid,
+            sender,
+            int.tryParse(prefix?.group(1) ?? '') ?? 0,
+            type >= 3000 ? null : icon,
+            time);
+      // Older builds imported these records as ordinary transcript bubbles.
+      db.execute('DELETE FROM message WHERE id=? AND chat_id=?', [m.guid, id]);
+      return;
+    }
     var text = proto.text ?? '';
     final guids = <String>[];
     if (proto.attributedBody != null) {
@@ -273,14 +339,13 @@ class CloudSync {
       if (proto.subject?.isNotEmpty == true) proto.subject!,
       text.replaceAll('\uFFFC', '').trim()
     ].where((s) => s.isNotEmpty).join('\n');
-    final mine = (m.flags.bits() & 4) != 0;
     account.history.saveMessage(
         m.guid,
         id,
-        address(m.sender),
+        sender,
         text.isEmpty ? (guids.isEmpty ? 'Message event' : 'Attachment') : text,
         mine,
-        m.time ~/ 1000000 + 978307200000,
+        time,
         m.error != 0
             ? 'failed'
             : (proto.dateRead ?? 0) > 0
@@ -289,6 +354,28 @@ class CloudSync {
                     ? 'delivered'
                     : 'sent',
         historical: true);
+    account.replayChanges(id, m.guid);
+    if (proto.messageSummaryInfo != null) {
+      final summary = api.decodeMessageInfo(data: proto.messageSummaryInfo!);
+      if (summary.rp.contains(0) && guids.isEmpty && text.isEmpty) {
+        account.applyEdit(id, m.guid, sender, 'Message unsent', true, time);
+      } else if (summary.ep.contains(0) && guids.isEmpty) {
+        final versions = summary.ec['0'] ?? [];
+        for (final edit in versions.skip(1)) {
+          if (!edit.d.isFinite) continue;
+          final timestamp = edit.d > 100000000000
+              ? edit.d.round()
+              : (edit.d * 1000).round() + 978307200000;
+          final editedText = api
+              .nscoderDecode(data: edit.t)
+              .map((v) => api.NSAttributedString.decode(val: v).text)
+              .join();
+          account.applyEdit(id, m.guid, sender, editedText, false, timestamp);
+        }
+      }
+    }
+    if (account.history.withdrawn(m.guid)) return;
+    account.history.setEffect(m.guid, proto.effect);
     if (m.msgProto2 != null) {
       final reply =
           api.decodeMessageproto2(wrapped: m.msgProto2!).reply?.split(':');
@@ -310,8 +397,10 @@ class CloudSync {
 
   Future<File> _download(String record) async {
     if (db.select(
-        'SELECT record FROM cloud_file WHERE record=?', [record]).isEmpty)
-      throw const WebProblem(404, 'Attachment unavailable.');
+        'SELECT 1 FROM cloud_file f JOIN message_file mf ON mf.guid=f.guid WHERE f.record=? LIMIT 1',
+        [
+          record
+        ]).isEmpty) throw const WebProblem(404, 'Attachment unavailable.');
     final dir = Directory('${account.path}/media')..createSync(recursive: true);
     final dest = File('${dir.path}/${sha256.convert(utf8.encode(record))}');
     if (dest.existsSync()) return dest;

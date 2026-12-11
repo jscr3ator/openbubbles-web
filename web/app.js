@@ -28,7 +28,9 @@ function disconnect(reason = "") {
   chats = [];
   chatOffset = messageOffset = 0;
   renderedHistory = "";
+  resetFeatures();resetCall();clearTimeout(typingEnd);typingChat=null;receiptSeen.clear();$("typing-status").hidden=true;
   releaseMedia();
+  clearPortraits();
   stopWatching();
   replyTargets.clear();
   clearInterval(settingsTimer);
@@ -110,7 +112,40 @@ function renderChats() {
       button.title = chat.name;
       button.setAttribute("aria-label", chat.name + (chat.unread ? ", unread" : ""));
       pins.append(button);
+      if(chat.members?.length===1 && !/[+@0-9]/.test(chat.name))top.querySelector(".chat-name").textContent=chat.name.split(/\s+/)[0];
+      button.draggable=true;
+      button.ondragstart=e=>e.dataTransfer.setData("application/x-obweb-pin",chat.id);
+      button.ondragover=e=>{if(e.dataTransfer.types.includes("application/x-obweb-pin"))e.preventDefault();};
+      button.ondrop=e=>{const source=e.dataTransfer.getData("application/x-obweb-pin");if(source){e.preventDefault();movePin(source,chat.id);}};
+      button.onkeydown=e=>{
+        if(!e.altKey || !["ArrowLeft","ArrowRight"].includes(e.key))return;
+        const pins=chats.filter(c=>c.pinned),index=pins.indexOf(chat);
+        const sibling=pins[index+(e.key==="ArrowLeft"?-1:1)];if(!sibling)return;
+        e.preventDefault();movePin(...(e.key==="ArrowLeft"?[chat.id,sibling.id]:[sibling.id,chat.id]),chat.id);
+      };
     }
+    button.dataset.chat = chat.id;
+    if (editingPins) {
+      const wrap=element("div","pin-row"), action=element("button","row-pin",chat.pinned?"−":"+");
+      action.setAttribute("aria-label", (chat.pinned?"Unpin ":"Pin ")+chat.name);
+      action.onclick=()=>togglePin(chat,action);
+      if (button.classList.contains("pinned")) {
+        wrap.classList.add("pinned");pins.append(wrap);
+        const pinned=chats.filter(c=>c.pinned), index=pinned.indexOf(chat);
+        const previous=pinned[index-1],next=pinned[index+1];
+        for(const [label,neighbor,source,before] of [
+          ["earlier",previous,chat.id,previous?.id],["later",next,next?.id,chat.id]
+        ]){
+          if(!neighbor)continue;
+          const move=element("button","pin-move "+label,label==="earlier"?"‹":"›");
+          move.setAttribute("aria-label","Move "+chat.name+" "+label);move.onclick=()=>movePin(source,before,chat.id);
+          wrap.append(move);
+        }
+      }
+      wrap.append(button,action);
+      return wrap;
+    }
+    button.oncontextmenu = event => {event.preventDefault();editPins(true);};
     return button;
   });
   const regular = buttons.filter(button => !button.classList.contains("pinned"));
@@ -119,6 +154,14 @@ function renderChats() {
   $("chats").dataset.count = buttons.length > 6 ? "full" : buttons.length ? "short" : "empty";
 }
 
+async function movePin(chat,before,focus) {
+  if(chat===before)return;
+  try {
+    await request("api/move-pin?"+new URLSearchParams({chat}),{method:"POST",body:JSON.stringify({before})});
+    await loadChats();
+    if(focus)$("chats").querySelector('[data-chat="'+CSS.escape(focus)+'"]')?.focus();
+  } catch(e){status(e.message);}
+}
 async function loadChats(offset = 0) {
   const current = session, version = ++listVersion;
   const rows = await request("api/chats?offset=" + offset);
@@ -126,7 +169,7 @@ async function loadChats(offset = 0) {
   const changed = JSON.stringify(chats) !== JSON.stringify(rows);
   const refreshed = changed && active && rows.find(chat => chat.id === active.id);
   if (refreshed) {
-    Object.assign(active, refreshed);
+    Object.assign(active, refreshed);showTyping();
     $("title").textContent = active.name;
     fillAvatar($("thread-avatar"), active);
     if ($("details").open) renderMembers();
@@ -158,7 +201,13 @@ function renderMessages(rows) {
       quoted.append(element("span","quote-label",row.quote_mine === 1 ? "Reply to you" : row.quote_sender ? "Reply to "+clean(row.quote_sender) : "Reply to"),element("span","quote-text",row.quote || "Earlier message"));
       quoted.title="Show original message";
       quoted.onclick=()=>showOriginal(row.parent);
-      quote.append(quoted);li.append(quote);
+      li.classList.add("with-quote",row.quote_mine===1?"quote-outgoing":"quote-incoming");
+      quote.append(quoted);
+      if (row.threadCount) {
+        const count=element("button","quote-count",row.threadCount+(row.threadCount===1?" Reply":" Replies"));
+        count.onclick=()=>openThread(row);quote.append(count);
+      }
+      li.append(quote);
     }
     li.dataset.messageId=row.id || "";
     const line=element("div","bubble-line");
@@ -166,7 +215,7 @@ function renderMessages(rows) {
     const bubble=element("div",fileOnly ? "bubble file-only" : "bubble",fileOnly ? "" : row.text);
     bubble.title=row.time ? dates.format(row.time) : "";
     line.append(bubble);
-    if(row.id){
+    if(row.id && !row.withdrawn){
       const reply=element("button","reply-action","↶");
       reply.title="Reply to message";
       reply.setAttribute("aria-label","Reply to message");
@@ -177,6 +226,7 @@ function renderMessages(rows) {
     for (const file of row.files || []) bubble.append(attachmentElement(file));
     const labels={failed:"Not sent",sending:"Sending…",unconfirmed:"Unconfirmed",sent:"Sent",delivered:"Delivered",read:"Read"};
     if (row.mine && (row === lastOutbound || row.failed)) li.append(element("p","meta",labels[row.status] || ""));
+    decorateMessage(row,li,bubble);
     items.push(li);
   });
   releaseMedia(new Set(rows.flatMap(row => (row.files || []).map(file => file.record))));
@@ -225,15 +275,24 @@ async function loadHistory(offset = messageOffset, jump = false) {
     renderedHistory = snapshot;
   }
   if (jump || atBottom) pane.scrollTop = offset && jump ? 0 : pane.scrollHeight;
+  if(session.readReceipts && !offset && !document.hidden && (atBottom||jump) && chat.members?.length===1){
+    const recent=rows.find(r=>!r.mine);
+    if(recent && receiptSeen.get(chat.id)!==recent.id){
+      receiptSeen.set(chat.id,recent.id);
+      sendSignal(chat,{action:"read",id:recent.id}).catch(()=>{if(session===current)receiptSeen.delete(chat.id);});
+    }
+  }
 }
 
 function select(chat) {
-  if (active?.id !== chat.id) releaseMedia();
-  active = chat;
+  if (active?.id !== chat.id) {releaseMedia();stopEffects();}
+  if(active?.id!==chat.id)stopTyping();
+  active = chat;showTyping();
+  showDraftEffect();
   renderedHistory = "";
   messageOffset = 0;
   $("title").textContent = chat.name;
-  $("info").hidden=$("thread-avatar").hidden=$("history").hidden=false;
+  $("video-call").hidden=$("info").hidden=$("thread-avatar").hidden=$("history").hidden=false;
   $("thread-empty").hidden=true;
   fillAvatar($("thread-avatar"),chat);
   renderReply();
@@ -260,6 +319,7 @@ let stage;
 async function showStep(state) {
   stage = state.stage;
   if (stage === "ready") {
+    session.readReceipts=!!state.readReceipts;session.handles=state.handles || [];updateCall(state.call);
     const current = session;
     await loadChats();
     if (session !== current) return;
@@ -341,7 +401,20 @@ $("new-chat").onclick = () => {
   $("recipient").showModal();
   $("address").focus();
 };
-let contactTimer;
+let contactTimer, chosenRecipients=[];
+function renderRecipients() {
+  $("recipients").replaceChildren(...chosenRecipients.map(address=>{
+    const b=element("button","recipient-chip",address+" ×");b.type="button";
+    b.setAttribute("aria-label","Remove "+address);b.onclick=()=>{chosenRecipients=chosenRecipients.filter(s=>s!==address);renderRecipients();};return b;
+  }));
+  $("address").required=!chosenRecipients.length;
+}
+$("add-recipient").onclick=()=>{
+  const value=$("address").value.trim();
+  if(!value)return;
+  if(!chosenRecipients.includes(value))chosenRecipients.push(value);
+  renderRecipients();$("address").value="";$("address").focus();
+};
 $("address").oninput = () => {
   clearTimeout(contactTimer);
   const term = $("address").value.trim();
@@ -357,7 +430,7 @@ $("address").oninput = () => {
   }, 120);
 };
 $("recipient").addEventListener("close", () => {
-  clearTimeout(contactTimer);
+  clearTimeout(contactTimer);chosenRecipients=[];renderRecipients();$("address").value="";
   $("contact-choices").replaceChildren();
 });
 $("cancel").onclick = () => $("recipient").close();
@@ -366,7 +439,8 @@ $("recipient-form").onsubmit = async event => {
   const button = event.submitter;
   button.disabled = true;
   try {
-    const chat = await request("api/chats", {method:"POST",body:JSON.stringify({address:$("address").value.trim()})});
+    const recipients=[...new Set([...chosenRecipients,$("address").value.trim()].filter(Boolean))];
+    const chat=await request("api/chats",{method:"POST",body:JSON.stringify(recipients.length===1?{address:recipients[0]}:{recipients})});
     $("recipient").close();
     $("address").value = "";
     select(chat);
@@ -388,21 +462,51 @@ $("recent-chats").onclick = () => loadChats(0).catch(error => status(error.messa
 $("more-chats").onclick = () => loadChats(chatOffset + pageSize).catch(error => status(error.message));
 $("more-messages").onclick = () => loadHistory(messageOffset + pageSize, true).catch(error => status(error.message));
 $("latest").onclick = () => loadHistory(0, true).catch(error => status(error.message));
+let typingChat=null, typingEnd, typingRefresh=0;
+const receiptSeen=new Map();
+function showTyping(){
+  const names=active?.typing || [], chat=active;
+  $("typing-status").hidden=!names.length;
+  $("typing-status").textContent=names.length?names.map(s=>chat.memberNames?.[chat.members?.indexOf(s)] || clean(s)).join(", ")+(names.length===1?" is typing…":" are typing…"):"";
+}
+function sendSignal(chat,data){
+  return request("api/signal?"+new URLSearchParams({chat:chat.id}),{method:"POST",body:JSON.stringify(data)});
+}
+function stopTyping(){
+  clearTimeout(typingEnd);
+  if(typingChat && session)sendSignal(typingChat,{action:"typing",on:false}).catch(()=>{});
+  typingChat=null;
+}
+function typeInChat(){
+  if(!active || !$("draft").value.trim()){stopTyping();return;}
+  const now=Date.now();
+  if(typingChat!==active || now-typingRefresh>5000){
+    typingChat=active;typingRefresh=now;
+    sendSignal(active,{action:"typing",on:true}).catch(()=>{});
+  }
+  clearTimeout(typingEnd);typingEnd=setTimeout(stopTyping,3500);
+}
 function updateComposer(){
+  $("mic").hidden=!!$("draft").value.trim();
+  $("send").hidden=!$("draft").value.trim();
   $("send").disabled=!$("draft").value.trim() || sending.has(active?.id);
   $("draft").rows=Math.min(5,Math.max(1,$("draft").value.split("\n").length));
 }
-$("draft").oninput = () => { if (active) drafts.set(active.id, $("draft").value);updateComposer(); };
+$("draft").oninput = () => { if (active) drafts.set(active.id, $("draft").value);typeInChat();updateComposer(); };
 $("composer").onsubmit = async event => {
   event.preventDefault();
   const chat = active, current = session, text = $("draft").value;
   if (!chat || !text.trim() || sending.has(chat.id)) return;
   const parent = replyTargets.get(chat.id)?.id;
-  sending.add(chat.id);
+  const effect=draftEffects.get(chat.id);
+  stopTyping();sending.add(chat.id);
   $("send").disabled = true;
   try {
-    await request("api/messages?" + new URLSearchParams({chat: chat.id}), {method: "POST", body: JSON.stringify({text,parent})});
+    await request("api/messages?" + new URLSearchParams({chat: chat.id}), {method: "POST", body: JSON.stringify({text,parent,effect})});
     if (session !== current) return;
+    status("");
+    if(draftEffects.get(chat.id)===effect) draftEffects.delete(chat.id);
+    showDraftEffect();
     if(replyTargets.get(chat.id)?.id === parent) replyTargets.delete(chat.id);
     if (active===chat) renderReply();
     if (drafts.get(chat.id) === text) {
@@ -438,6 +542,7 @@ async function startWatching() {
       const next = await request("api/changes" + (revision == null ? "" : "?since=" + revision), {signal:controller.signal});
       if (watchController !== controller) break;
       if (!Number.isSafeInteger(next.revision)) throw Error("Invalid update.");
+      if ("call" in next)updateCall(next.call);
       if (next.revision === revision) continue;
       const reads = [];
       if (chatOffset === 0) reads.push(loadChats());
@@ -479,9 +584,7 @@ attachMenu.onkeydown = event => {
 attachItems.forEach(item => item.onclick = () => {
   setAttachMenu(false);
   $("attach").focus();
-  picker.accept = item.dataset.accept;
-  picker.value = "";
-  picker.click();
+  runComposeAction(item.dataset.action);
 });
 attachMenu.parentElement.addEventListener("focusout", event => {
   if (!attachMenu.hidden && !attachMenu.parentElement.contains(event.relatedTarget)) setAttachMenu(false);
@@ -493,11 +596,15 @@ picker.onchange = () => {
   const file = picker.files[0];
   if (!file || !active) return;
   if (file.size > 50 * 1024 * 1024) { status("Maximum file size is 50 MB."); return; }
-  fileTarget = {chat: active, parent: replyTargets.get(active.id)?.id, file};
+  queueFile(file,picker.dataset.kind || null);
+};
+function queueFile(file,kind){
+  if(!active)return;
+  fileTarget = {chat: active, parent: replyTargets.get(active.id)?.id, effect:draftEffects.get(active.id), kind, file};
   $("file-description").textContent = file.name + " · " + active.name;
   $("file-error").textContent = "";
   $("file-sheet").showModal();
-};
+}
 $("file-form").onsubmit = async event => {
   event.preventDefault();
   const target = fileTarget, current = session;
@@ -505,6 +612,8 @@ $("file-form").onsubmit = async event => {
   const {chat, parent, file} = target;
   const query = new URLSearchParams({chat: chat.id, name: file.name});
   if (parent) query.set("parent", parent);
+  if(target.effect)query.set("effect",target.effect);
+  if(target.kind)query.set("kind",target.kind);
   $("file-send").disabled = true;
   $("file-send").textContent = "Sending…";
   try {
@@ -515,6 +624,8 @@ $("file-form").onsubmit = async event => {
     if (current !== session) return;
     if (!res.ok) throw Error(body.error || "File could not be sent.");
     if (replyTargets.get(chat.id)?.id === parent) replyTargets.delete(chat.id);
+    if(draftEffects.get(chat.id)===target.effect)draftEffects.delete(chat.id);
+    showDraftEffect();
     if (fileTarget === target) $("file-sheet").close();
     if (active === chat) { renderReply(); await loadHistory(0, true); }
   } catch (error) {
@@ -530,10 +641,38 @@ $("file-form").onsubmit = async event => {
 $("file-sheet").onclose = () => { fileTarget = null; picker.value = ""; $("file-description").textContent = ""; };
 
 function clean(address) { return (address || "").replace(/^(tel:|mailto:)/,""); }
+const portraits = new Map();
+function clearPortraits() {
+  for (const entry of portraits.values()) if(entry.url)URL.revokeObjectURL(entry.url);
+  portraits.clear();
+}
+function applyPortrait(node,hash) {
+  node.dataset.photo=hash || "";
+  if(!hash)return;
+  const current=session;
+  let entry=portraits.get(hash);
+  if(!entry) {
+    entry={};portraits.set(hash,entry);
+    entry.promise=fetch("api/portrait?"+new URLSearchParams({id:hash}),{headers:{Authorization:"Bearer "+current.key},cache:"no-store",redirect:"error"})
+      .then(async res=>{
+        if(!res.ok)throw Error();
+        const blob=await res.blob();
+        if(session!==current || portraits.get(hash)!==entry)return;
+        entry.url=URL.createObjectURL(blob);
+        return entry.url;
+      }).catch(()=>{if(portraits.get(hash)===entry)portraits.delete(hash);});
+  }
+  entry.promise.then(url=>{
+    if(!url || !node.isConnected || session!==current || node.dataset.photo!==hash)return;
+    const img=new Image();img.alt="";img.src=url;node.replaceChildren(img);
+  });
+}
 function fillAvatar(node,chat){
+  node.dataset.photo="";
   const name=clean(chat.name).trim(), words=name.split(/\s+/);
   node.textContent=(words.length>1?words[0][0]+words.at(-1)[0]:name[0] || "•").toUpperCase();
-  node.className="avatar";
+  const hue=Array.from(name).reduce((n,c)=>(n+c.codePointAt(0))%6,0);
+  node.className="avatar tint-"+hue;
   if (/^[+0-9(]/.test(name)) { node.textContent=""; node.classList.add("silhouette"); }
   if (chat.members?.length>1) {
     node.textContent="";
@@ -544,9 +683,9 @@ function fillAvatar(node,chat){
       const tile=element("span","mini-avatar");
       if(/^[+0-9]/.test(name))tile.classList.add("silhouette");
       else tile.textContent=name.replace(/@.*/,"").split(/[ ._-]+/).slice(0,2).map(s=>s[0]).join("").toUpperCase();
-      node.append(tile);
+      node.append(tile);applyPortrait(tile,chat.photos?.[i]);
     }
-  }
+  } else applyPortrait(node,chat.photos?.[0]);
 }
 function listDate(t){
   const date=new Date(t),today=new Date();
@@ -561,7 +700,7 @@ function dateDivider(t){
 function renderReply(){
   const row=replyTargets.get(active?.id);
   $("reply-bar").hidden=!row;
-  $("reply-preview").textContent=row?.text || "";
+  $("reply-preview").textContent=effectFor(row?.effect)?.name==="Invisible Ink" && !revealedInk.has(row.id) ? "Invisible ink" : row?.text || "";
 }
 $("clear-reply").onclick=()=>{if(active)replyTargets.delete(active.id);renderReply();$("draft").focus();};
 $("empty-compose").onclick=()=>$("new-chat").click();
@@ -586,8 +725,8 @@ function renderMembers(){
     return item;
   }));
 }
-$("pin-chat").onclick = async () => {
-  const chat = active, pin = $("pin-chat");
+$("pin-chat").onclick = () => togglePin(active,$("pin-chat"));
+async function togglePin(chat,pin) {
   if (!chat || pin.disabled) return;
   pin.disabled = true;
   try {
@@ -630,6 +769,7 @@ function showSync(s){
 async function readSettings(){
   const state=await request("api/session");
   if(!$("settings").open)return;
+  session.readReceipts=!!state.readReceipts;if(!$("read-receipts").disabled)$("read-receipts").checked=session.readReceipts;
   $("account-handles").textContent=(state.handles || []).map(clean).join(" · ");
   showSync(state.sync);
   if(state.receiveIssue)$("mode").textContent=state.receiveIssue;
@@ -669,3 +809,9 @@ async function showOriginal(parent) {
     setTimeout(()=>original.classList.remove("highlight"),1600);
   }
 }
+
+$("read-receipts").onchange=async e=>{
+  const box=e.currentTarget;box.disabled=true;
+  try {session.readReceipts=(await request("api/read-receipts",{method:"POST",body:JSON.stringify({on:box.checked})})).on;}
+  catch(error){box.checked=!!session?.readReceipts;status(error.message);}finally{box.disabled=false;}
+};

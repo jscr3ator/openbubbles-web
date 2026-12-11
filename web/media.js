@@ -28,7 +28,8 @@ async function attachmentResponse(file, preview, signal) {
   const current = session;
   const query = new URLSearchParams({id:file.record});
   if (preview) query.set("preview", "1");
-  const response = await fetch("api/attachment?" + query, {
+  const endpoint=file.record.startsWith("commons:")?"api/gif?":"api/attachment?";
+  const response = await fetch(endpoint + query, {
     headers:{Authorization:"Bearer " + current.key}, redirect:"error", cache:"no-store", signal
   });
   if (session !== current) throw new Error("Session closed.");
@@ -109,6 +110,27 @@ function attachmentElement(file) {
   mediaItems.set(file.record, item);
   const isPhoto = /^image\/(gif|jpeg|png|webp|avif|heic|heif)(?:$|;)/i.test(file.mime || "") ||
     /\.(?:gif|jpe?g|png|webp|avif|hei[cf])$/i.test(title);
+  const video=/^video\//i.test(file.mime || "") || /\.(mov|mp4|webm)$/i.test(title);
+  const sound=file.kind==="voice" || /^audio\//i.test(file.mime || "") || /\.(m4a|mp3|ogg|wav|caf)$/i.test(title);
+  if(video || sound) {
+    const wrap=element("div","playable"), play=element("button","file-link",video?"Play video":"Play audio");
+    wrap.append(play,button);item.button=wrap;
+    play.onclick=async()=>{
+      play.disabled=true;const current=session,controller=new AbortController();item.controller=controller;
+      try{
+        const needsAudioPreview=/\.caf$/i.test(title);
+        const response=needsAudioPreview ? await fetch("api/attachment?"+new URLSearchParams({id:file.record,audio:"1"}),{signal:controller.signal,headers:{Authorization:"Bearer "+current.key},cache:"no-store",redirect:"error"}) : await attachmentResponse(file,false,controller.signal);
+        if(!response.ok)throw Error("Playback unavailable. Download the original file.");
+        const blob=await response.blob();
+        if(controller.signal.aborted||session!==current)return;
+        const player=document.createElement(video?"video":"audio");player.controls=true;player.playsInline=true;player.style.maxWidth="100%";
+        item.url=URL.createObjectURL(blob.slice(0,blob.size,needsAudioPreview?"audio/mp4":file.mime || (video?"video/mp4":"audio/mp4")));
+        player.src=item.url;wrap.replaceChildren(player,button);
+        player.play().catch(()=>{});
+      }catch(e){if(!controller.signal.aborted)status(e.message);}finally{play.disabled=false;item.controller=null;}
+    };
+    return wrap;
+  }
   if (isPhoto) {
     const manual = file.bytes > 50 * 1024 * 1024 ||
       (matchMedia("(prefers-reduced-motion: reduce)").matches && /gif/i.test((file.mime || "") + title));

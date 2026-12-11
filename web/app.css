@@ -500,3 +500,8 @@ dialog section:first-of-type h3 { margin-top:4px }
 .member.direct-address { display:block; padding:12px 14px; text-align:center }
 @media(min-width:651px) { .thread-head .identity .avatar { display:none } }
 @media(max-width:650px) { .thread-head .to-prefix, .thread-name svg { display:none } }
+
+.ink-cover { position:absolute; inset:0; padding:0; border-radius:18px; background:transparent }
+.ink-cover:hover { background:transparent }
+.avatar img, .mini-avatar img { width:100%; height:100%; display:block; object-fit:cover; border-radius:inherit }
+.avatar:has(img)::before,.avatar:has(img)::after,.mini-avatar:has(img)::before,.mini-avatar:has(img)::after { content:none }

@@ -6,8 +6,10 @@ import '../.runtime/lib/crypto_utils.dart' show decryptAESCryptoJS;
 import '../.runtime/lib/rust/api/api.dart' as api;
 import '../.runtime/lib/rust/lib.dart' as native;
 import '../host/server.dart';
+import '../host/media.dart';
 import 'history.dart';
 import 'cloud.dart';
+import 'calls.dart';
 
 /// One private server owns one Apple registration. The access key protects every step.
 class Account {
@@ -32,11 +34,14 @@ class Account {
   List<String> handles = [];
 
   late final cloud = CloudSync(this);
+  late final calls = Calls(this);
   String? receiveIssue;
   Row get status => {
         'stage': stage,
         if (stage == 'ready') ...{
           'handles': handles,
+          'call': calls.status,
+          'readReceipts': history.preference('read-receipts') == 'true',
           'sync': cloud.status,
           'receiveIssue': receiveIssue
         },
@@ -289,8 +294,12 @@ class Account {
           return;
         }
         final event = (result as api.PollResult_Cont).field0;
-        if (event is api.PushMessage_SendConfirm)
+        if (event is api.PushMessage_FaceTime)
+          await calls.received(event.field0);
+        if (event is api.PushMessage_SendConfirm) {
           history.confirm(event.uuid, event.error == null ? 'sent' : 'failed');
+          _confirmations.remove(event.uuid)?.complete(event.error == null);
+        }
         if (event is api.PushMessage_IMessage) {
           final msg = event.field0;
           await received(msg);
@@ -341,12 +350,12 @@ class Account {
       if (msg.message is api.Message_Read) history.confirm(msg.id, 'read');
     }
     final c = msg.conversation, m = msg.message, sender = msg.sender;
-    if (c == null ||
-        sender == null ||
-        m is! api.Message_Message ||
-        msg.verificationFailed) return;
-    final normal = m.field0;
-    if (normal.service is! api.MessageType_IMessage) return;
+    if (c == null || sender == null || msg.verificationFailed) return;
+    if (m is! api.Message_Typing &&
+        m is! api.Message_Message &&
+        m is! api.Message_React &&
+        m is! api.Message_Edit &&
+        m is! api.Message_Unsend) return;
     final addresses = {...c.participants, sender};
     final mine = handles.contains(sender);
     final own =
@@ -357,6 +366,17 @@ class Account {
     final id = members.length == 1
         ? members.first
         : history.groupThread(members, c.senderGuid, c.afterGuid, c.cvName);
+    if (m is api.Message_Typing) {
+      if (!mine) history.typing(id, sender, m.field0);
+      return;
+    }
+    if (!mine && m is api.Message_Message) history.typing(id, sender, false);
+    if (m is! api.Message_Message) {
+      applyAction(id, sender, m, msg.sentTimestamp);
+      return;
+    }
+    final normal = m.field0;
+    if (normal.service is! api.MessageType_IMessage) return;
     final text = normal.parts.field0
         .map((part) => switch (part.part_) {
               api.MessagePart_Text(:final field0) => field0,
@@ -384,54 +404,155 @@ class Account {
         mine,
         msg.sentTimestamp,
         'sent');
+    replayChanges(id, msg.id);
+    if (history.withdrawn(msg.id)) return;
+    history.setEffect(msg.id, normal.effect);
     if (normal.replyGuid != null)
       history.linkReply(msg.id, normal.replyGuid!, normal.replyPart);
     for (var i = 0; i < normal.parts.field0.length; i++) {
       final part = normal.parts.field0[i].part_;
       if (part is api.MessagePart_Attachment)
-        await saveFile(msg.id, i, part.field0);
+        await saveFile(msg.id, i, part.field0,
+            kind: normal.voice
+                ? 'voice'
+                : (normal.parts.field0[i].ext is api.PartExtension_Sticker ||
+                        normal.app?.bundleId.contains('Animoji') == true)
+                    ? 'sticker'
+                    : null);
     }
   }
 
-  Future<Row> newChat(String address) async {
-    final email = RegExp(r'^[^\s@:]+@[^\s@:]+\.[^\s@:]+$').hasMatch(address);
-    if (!email && !RegExp(r'^\+[1-9]\d{6,14}$').hasMatch(address)) {
-      throw const WebProblem(
-          400, 'Enter an email or phone number with country code.');
-    }
-    final id = email ? 'mailto:$address' : 'tel:$address';
+  static String recipient(String address) {
+    address = address.trim();
+    if (RegExp(r'^[^\s@:,]+@[^\s@:,]+\.[^\s@:,]+$').hasMatch(address))
+      return 'mailto:${address.toLowerCase()}';
+    if (RegExp(r'^\+[1-9]\d{6,14}$').hasMatch(address)) return 'tel:$address';
+    throw const WebProblem(
+        400, 'Enter an email or phone number with country code.');
+  }
+
+  Future<Row> newChat(String address) => newConversation([address]);
+  Future<Row> newConversation(List<String> addresses) async {
+    final members = addresses.map(recipient).toSet().toList()..sort();
+    if (members.length > 1) members.removeWhere(handles.contains);
+    if (members.isEmpty) throw const WebProblem(400, 'Choose a recipient.');
     final matches = await api.validateTargets(
-        state: messaging!.client, targets: [id], sender: handles.first);
-    if (!matches.contains(id))
-      throw const WebProblem(422, 'This address is unavailable on iMessage.');
-    history.saveChat(id, [id], handles.first, null, null);
-    return {'id': id, 'name': address};
+        state: messaging!.client, targets: members, sender: handles.first);
+    if (!members.every(matches.contains))
+      throw const WebProblem(422, 'A recipient is unavailable on iMessage.');
+    final String id;
+    String? guid;
+    if (members.length == 1) {
+      id = members.first;
+    } else {
+      final ids = history.db.select(
+          'SELECT id,guid FROM chat WHERE members=? ORDER BY rowid DESC',
+          [jsonEncode(members)]);
+      guid = ids.isEmpty ? calls.uuid() : ids.first['guid'] as String?;
+      id = ids.isEmpty ? guid! : ids.first['id'] as String;
+    }
+    history.saveChat(id, members, handles.first, guid, null);
+    return {'id': id, 'name': history.chat(id)['name'], 'members': members};
   }
 
-  Future<void> saveFile(String id, int index, api.Attachment file) async {
+  final _confirmations = <String, Completer<bool>>{};
+  final _sentReading = <String>{};
+  Future<void> signal(String chatId, Map data) async {
+    final chat = history.chat(chatId);
+    final signal = field(data, 'action'), sender = chat['sender'] as String;
+    final api.Message message;
+    String? readId;
+    if (signal == 'typing' && data['on'] is bool) {
+      message = api.Message.typing(data['on'] as bool);
+    } else if (signal == 'read') {
+      if (history.preference('read-receipts') != 'true' ||
+          (jsonDecode(chat['members'] as String) as List).length != 1) return;
+      readId = field(data, 'id');
+      if (history.preference('receipt-$chatId') == readId ||
+          _sentReading.contains(chatId)) return;
+      final latest = history.db.select(
+          'SELECT id FROM message WHERE chat_id=? AND mine=0 ORDER BY time DESC,rowid DESC LIMIT 1',
+          [chatId]);
+      if (latest.firstOrNull?['id'] != readId) return;
+      message = const api.Message.read();
+    } else {
+      throw const WebProblem(400, 'Unknown messaging signal.');
+    }
+    if (readId != null) _sentReading.add(chatId);
+    try {
+      final msg = await api.newMsg(
+          sender: sender, conversation: conversation(chat), message: message);
+      if (readId != null) msg.id = readId;
+      await api.send(
+          state: messaging!.client, local: messaging!.localBroadcast, msg: msg);
+      if (readId != null) history.setPreference('receipt-$chatId', readId);
+    } finally {
+      if (readId != null) _sentReading.remove(chatId);
+    }
+  }
+
+  Future<void> saveFile(String id, int index, api.Attachment file,
+      {String? kind}) async {
     final record = 'live/$id/$index';
     final data = await api.saveAttachment(att: file);
     final size = await file.getSize();
     cloud.transaction(() {
+      if (history.withdrawn(id)) return;
       history.db.execute(
           'INSERT OR REPLACE INTO live_file VALUES(?,?)', [record, data]);
       history.db.execute(
           'INSERT OR REPLACE INTO cloud_file(record,guid,name,bytes,mime) VALUES(?,?,?,?,?)',
           [record, record, file.name, size, file.mime]);
+      if (kind != null)
+        history.db.execute(
+            'INSERT OR REPLACE INTO media_kind VALUES(?,?)', [record, kind]);
       history.db.execute(
           'INSERT OR IGNORE INTO message_file VALUES(?,?)', [id, record]);
     });
   }
 
   Future<void> sendFile(String id, String name, String mime, String? parent,
-      Stream<List<int>> bytes) async {
+      Stream<List<int>> bytes, String? effect, String? kind) async {
     history.chat(id);
     if (parent != null) history.replyTarget(id, parent);
     final temp = await Directory(path).createTemp('upload-');
     try {
-      final file = File('${temp.path}/asset');
+      var file = File('${temp.path}/asset');
       await bytes.pipe(file.openWrite());
+      if (kind == 'voice') {
+        file =
+            await encodeVoice(file, mime, File('${temp.path}/recording.m4a'));
+        name = 'Audio Message.m4a';
+        mime = 'audio/mp4';
+      }
+      if (kind == 'sticker' &&
+          !{'image/png', 'image/webp', 'image/gif', 'image/jpeg'}
+              .contains(mime))
+        throw const WebProblem(415, 'Choose an image sticker.');
+      api.PartExtension? extension;
+      if (kind == 'sticker') {
+        // A standalone sticker uses an unrotated placement and its image digest as asset identity.
+        final actual = await imagePreview(file);
+        if (actual.$2 != mime)
+          throw const WebProblem(
+              415, 'Sticker image format does not match its content.');
+        final hash = (await sha256.bind(file.openRead()).first).toString();
+        extension = api.PartExtension.sticker(
+            msgWidth: 224,
+            rotation: 0,
+            scale: 1,
+            normalizedX: 0.5,
+            normalizedY: 0.5,
+            version: BigInt.one,
+            sai: BigInt.zero,
+            sli: BigInt.zero,
+            safi: BigInt.zero,
+            effectType: 0,
+            hash: hash,
+            stickerId: hash);
+      }
       final uti = const {
+            'audio/mp4': 'public.mpeg-4-audio',
             'image/jpeg': 'public.jpeg',
             'image/png': 'public.png',
             'image/gif': 'com.compuserve.gif',
@@ -453,14 +574,210 @@ class Account {
       }
       if (attachment == null)
         throw const WebProblem(502, 'File upload did not finish.');
-      await send(id, name, parent, attachment: attachment);
+      await send(id, name, parent, effect,
+          attachment: attachment, kind: kind, extension: extension);
     } finally {
       await temp.delete(recursive: true);
     }
   }
 
-  Future<void> send(String id, String text, String? parent,
-      {api.Attachment? attachment}) async {
+  static const reactions = <String, api.Reaction>{
+    '❤️': api.Reaction.heart(),
+    '👍': api.Reaction.like(),
+    '👎': api.Reaction.dislike(),
+    '😂': api.Reaction.laugh(),
+    '‼️': api.Reaction.emphasize(),
+    '❓': api.Reaction.question(),
+  };
+  static const plain = api.TextFormat.flags(api.TextFlags(
+      bold: false, italic: false, underline: false, strikethrough: false));
+  api.ConversationData conversation(Row chat) => api.ConversationData(
+      participants: {
+        ...List<String>.from(jsonDecode(chat['members'] as String)),
+        chat['sender'] as String
+      }.toList(),
+      cvName: chat['group_name'] as String?,
+      senderGuid: chat['guid'] as String?,
+      afterGuid: history.lastGuid(chat['id'] as String));
+
+  void applyAction(String chat, String sender, api.Message message, int time) {
+    if (message is api.Message_React) {
+      final event = message.field0, change = event.reaction;
+      if (change is! api.ReactMessageType_React) return;
+      final icon = reactions.entries
+              .where((e) => e.value == change.reaction)
+              .firstOrNull
+              ?.key ??
+          (change.reaction is api.Reaction_Emoji
+              ? (change.reaction as api.Reaction_Emoji).field0
+              : null);
+      if (icon != null)
+        history.react(chat, event.toUuid, sender, event.toPart ?? 0,
+            change.enable ? icon : null, time);
+      return;
+    }
+    final target = switch (message) {
+      api.Message_Edit(:final field0) => field0.tuuid,
+      api.Message_Unsend(:final field0) => field0.tuuid,
+      _ => null
+    };
+    if (target == null) return;
+    final withdrawn = message is api.Message_Unsend;
+    final part = withdrawn
+        ? message.field0.editPart
+        : (message as api.Message_Edit).field0.editPart;
+    if (part != 0)
+      return; // The web transcript has one editable text body per message.
+    final text = withdrawn
+        ? 'Message unsent'
+        : (message as api.Message_Edit)
+            .field0
+            .newParts
+            .field0
+            .map((p) => switch (p.part_) {
+                  api.MessagePart_Text(:final field0) => field0,
+                  api.MessagePart_Mention(:final field1) => field1,
+                  _ => ''
+                })
+            .join();
+    applyEdit(chat, target, sender, text, withdrawn, time);
+  }
+
+  void applyEdit(String chat, String target, String sender, String text,
+      bool withdrawn, int time) {
+    final row = history.db.select(
+        'SELECT sender,mine FROM message WHERE id=? AND chat_id=?',
+        [target, chat]).firstOrNull;
+    if (row == null) {
+      history.db.execute(
+          'INSERT OR IGNORE INTO pending_change(chat,target,sender,time,text,withdrawn) VALUES(?,?,?,?,?,?)',
+          [chat, target, sender, time, text, withdrawn ? 1 : 0]);
+      return;
+    }
+    if (sender != row['sender'] &&
+        !(row['mine'] == 1 && handles.contains(sender))) return;
+    final meta = history.db.select(
+        'SELECT edited,withdrawn FROM message_extra WHERE id=?',
+        [target]).firstOrNull;
+    if (meta?['withdrawn'] == 1 ||
+        (!withdrawn && (meta?['edited'] as int? ?? -1) >= time)) return;
+    cloud.transaction(() {
+      history.db
+          .execute('UPDATE message SET text=? WHERE id=?', [text, target]);
+      history.db.execute(
+          'INSERT INTO message_extra(id,edited,withdrawn,edits) VALUES(?,?,?,1) ON CONFLICT(id) DO UPDATE SET edited=excluded.edited,withdrawn=excluded.withdrawn,edits=edits+1',
+          [target, time, withdrawn ? 1 : 0]);
+      if (withdrawn) {
+        history.db
+            .execute('DELETE FROM message_file WHERE message=?', [target]);
+        history.db.execute(
+            'DELETE FROM reaction WHERE chat=? AND target=?', [chat, target]);
+      }
+    });
+  }
+
+  void replayChanges(String chat, String target) {
+    final pending = history.db.select(
+        'SELECT * FROM pending_change WHERE chat=? AND target=? ORDER BY time',
+        [chat, target]);
+    if (pending.isEmpty) return;
+    cloud.transaction(() {
+      for (final row in pending) {
+        applyEdit(chat, target, row['sender'] as String, row['text'] as String,
+            row['withdrawn'] == 1, row['time'] as int);
+      }
+      history.db.execute('DELETE FROM pending_change WHERE chat=? AND target=?',
+          [chat, target]);
+    });
+  }
+
+  final activeActions = <String>{};
+  Future<void> action(String chatId, Map body) async {
+    final id = field(body, 'id');
+    if (!activeActions.add(id))
+      throw const WebProblem(
+          409, 'Another action on this message is in progress.');
+    try {
+      await _action(chatId, body);
+    } finally {
+      activeActions.remove(id);
+    }
+  }
+
+  Future<void> _action(String chatId, Map body) async {
+    final chat = history.chat(chatId),
+        id = field(body, 'id'),
+        action = field(body, 'action');
+    final row = history.db.select(
+        """SELECT m.*,x.edits,x.withdrawn, EXISTS(SELECT 1 FROM message_file f WHERE f.message=m.id) AS has_files
+      FROM message m LEFT JOIN message_extra x ON x.id=m.id WHERE m.id=? AND m.chat_id=?""",
+        [id, chatId]).firstOrNull;
+    if (row == null || row['withdrawn'] == 1)
+      throw const WebProblem(404, 'Message unavailable.');
+    final sender = chat['sender'] as String,
+        now = DateTime.now().millisecondsSinceEpoch;
+    late api.Message mutation;
+    if (action == 'react') {
+      final icon = field(body, 'icon'), enabled = body['enabled'];
+      if (!reactions.containsKey(icon) || enabled is! bool)
+        throw const WebProblem(400, 'Invalid Tapback.');
+      mutation = api.Message.react(api.ReactMessage(
+          toUuid: id,
+          toPart: 0,
+          toText: row['text'] as String,
+          reaction: api.ReactMessageType.react(
+              reaction: reactions[icon]!, enable: enabled)));
+    } else if (action == 'edit' || action == 'unsend') {
+      final edit = action == 'edit';
+      if (row['mine'] != 1 ||
+          ['failed', 'unconfirmed', 'sending'].contains(row['status']) ||
+          now - (row['time'] as int) > (edit ? 15 : 2) * 60000 ||
+          (edit &&
+              ((row['edits'] as int? ?? 0) >= 5 || row['has_files'] == 1))) {
+        throw const WebProblem(409, 'This message can no longer be changed.');
+      }
+      if (edit) {
+        final text = field(body, 'text');
+        if (text.trim().isEmpty || text.length > 8000)
+          throw const WebProblem(400, 'Enter 1–8000 characters.');
+        mutation = api.Message.edit(api.EditMessage(
+            tuuid: id,
+            editPart: 0,
+            newParts: api.MessageParts(field0: [
+              api.IndexedMessagePart(part_: api.MessagePart.text(text, plain))
+            ])));
+      } else {
+        mutation =
+            api.Message.unsend(api.UnsendMessage(tuuid: id, editPart: 0));
+      }
+    } else {
+      throw const WebProblem(400, 'Unknown message action.');
+    }
+    final msg = await api.newMsg(
+        sender: sender, conversation: conversation(chat), message: mutation);
+    msg.sentTimestamp = now;
+    final confirmation = Completer<bool>();
+    _confirmations[msg.id] = confirmation;
+    try {
+      final pending = await api.send(
+          state: messaging!.client, local: messaging!.localBroadcast, msg: msg);
+      if (pending &&
+          !await confirmation.future.timeout(const Duration(seconds: 60),
+              onTimeout: () => throw const WebProblem(504,
+                  'Action delivery unconfirmed. Check the conversation before retrying.'))) {
+        throw const WebProblem(502, 'iMessage could not deliver this action.');
+      }
+      applyAction(chatId, sender, mutation, msg.sentTimestamp);
+    } finally {
+      _confirmations.remove(msg.id);
+    }
+  }
+
+  Future<api.MessageInst> buildOutgoing(
+      String id, String text, String? parent, String? effect,
+      {api.Attachment? attachment,
+      String? kind,
+      api.PartExtension? extension}) async {
     final target = parent == null ? null : history.replyTarget(id, parent);
     final root = (target?['parent'] ?? target?['id']) as String?;
     final part = target == null
@@ -468,36 +785,43 @@ class Account {
         : (target['part'] as String? ??
             '0:0:${(target['text'] as String).length}');
     final chat = history.chat(id);
-    final members = List<String>.from(jsonDecode(chat['members'] as String));
     final sender = chat['sender'] as String;
-    final c = api.ConversationData(
-        participants: {...members, sender}.toList(),
-        cvName: chat['group_name'] as String?,
-        senderGuid: chat['guid'] as String?,
-        afterGuid: history.lastGuid(id));
-    const format = api.TextFormat.flags(api.TextFlags(
-        bold: false, italic: false, underline: false, strikethrough: false));
-    final msg = await api.newMsg(
-        conversation: c,
+    return api.newMsg(
+        conversation: conversation(chat),
         sender: sender,
         message: api.Message.message(api.NormalMessage(
             parts: api.MessageParts(field0: [
               api.IndexedMessagePart(
+                  ext: extension,
                   part_: attachment == null
-                      ? api.MessagePart.text(text, format)
+                      ? api.MessagePart.text(text, plain)
                       : api.MessagePart.attachment(attachment))
             ]),
+            effect: effect,
             replyGuid: root,
             replyPart: part,
             service: const api.MessageType.iMessage(),
-            voice: false)));
+            voice: kind == 'voice')));
+  }
+
+  Future<void> send(String id, String text, String? parent, String? effect,
+      {api.Attachment? attachment,
+      String? kind,
+      api.PartExtension? extension}) async {
+    final msg = await buildOutgoing(id, text, parent, effect,
+        attachment: attachment, kind: kind, extension: extension);
+    final normal = (msg.message as api.Message_Message).field0;
+    final sender = msg.sender!,
+        root = normal.replyGuid,
+        part = normal.replyPart;
     final uuid = msg.id;
     final time = DateTime.now().millisecondsSinceEpoch;
     msg.sentTimestamp = time;
     history.saveMessage(uuid, id, sender, text, true, time, 'sending');
+    history.setEffect(uuid, effect);
     if (root != null) history.linkReply(uuid, root, part);
     try {
-      if (attachment != null) await saveFile(uuid, 0, attachment);
+      if (attachment != null) await saveFile(uuid, 0, attachment, kind: kind);
       final pending = await api.send(
           state: messaging!.client, local: messaging!.localBroadcast, msg: msg);
       if (!pending) history.confirm(uuid, 'sent');

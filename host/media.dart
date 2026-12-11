@@ -59,3 +59,86 @@ Future<File> _heifPreview(File original) async {
     await dir.delete(recursive: true);
   }
 }
+
+Future<File> audioPreview(File file) async {
+  final header = await file.open();
+  try {
+    if (latin1.decode(await header.read(4)) != 'caff') {
+      throw const WebProblem(415, 'Expected a CAF audio message.');
+    }
+  } finally {
+    await header.close();
+  }
+  if (await file.length() > 50 * 1024 * 1024) {
+    throw const WebProblem(413, 'Audio preview exceeds 50 MB.');
+  }
+  final cache = File('${file.path}.preview.m4a');
+  if (await cache.exists()) return cache;
+  return _conversions.putIfAbsent(cache.path, () async {
+    final dir = await file.parent.createTemp('voice-');
+    try {
+      final encoded =
+          await encodeVoice(file, 'audio/x-caf', File('${dir.path}/voice.m4a'));
+      return await encoded.rename(cache.path);
+    } finally {
+      await dir.delete(recursive: true);
+      _conversions.remove(cache.path);
+    }
+  });
+}
+
+Future<File> encodeVoice(File input, String mime, File output) async {
+  final format = switch (mime.split(';').first) {
+    'audio/webm' => 'matroska',
+    'audio/mp4' => 'mov',
+    'audio/ogg' => 'ogg',
+    'audio/wav' => 'wav',
+    'audio/x-caf' => 'caf',
+    _ => null
+  };
+  if (format == null)
+    throw const WebProblem(415, 'Unsupported voice recording.');
+  try {
+    final proc = await Process.start('ffmpeg', [
+      '-nostdin',
+      '-loglevel',
+      'error',
+      '-protocol_whitelist',
+      'file',
+      '-f',
+      format,
+      '-i',
+      input.absolute.path,
+      '-map',
+      '0:a:0',
+      '-vn',
+      '-t',
+      '600',
+      '-ac',
+      '1',
+      '-ar',
+      '48000',
+      '-c:a',
+      'aac',
+      '-b:a',
+      '96k',
+      '-movflags',
+      '+faststart',
+      output.path
+    ]);
+    final streams =
+        Future.wait([proc.stdout.drain<void>(), proc.stderr.drain<void>()]);
+    final code =
+        await proc.exitCode.timeout(const Duration(seconds: 45), onTimeout: () {
+      proc.kill(ProcessSignal.sigkill);
+      return -1;
+    });
+    await streams;
+    if (code != 0)
+      throw const WebProblem(422, 'Could not decode the recording.');
+    return output;
+  } on ProcessException {
+    throw const WebProblem(
+        503, 'Install FFmpeg on the server to send voice messages.');
+  }
+}
