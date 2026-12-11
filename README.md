@@ -18,8 +18,6 @@
 
 **Run one server. Open your inbox from any of your devices.** Choose a Windows PC, Mac, or Linux computer that can stay awake and online. Your phone, Chromebook, and other computers only need a browser and a connection to that server.
 
-This unofficial client uses the [OpenBubbles native library](https://github.com/OpenBubbles/openbubbles-app). Each server handles one Apple Account. You don’t need to keep a separate OpenBubbles app or Mac relay running.
-
 ## On mobile
 
 <p align="center">
@@ -30,10 +28,17 @@ This unofficial client uses the [OpenBubbles native library](https://github.com/
 
 [Browse all 60 screenshots](docs/layouts/README.md) · [Light mode](docs/layouts/conversation-mobile-light.webp) · [Dark mode](docs/layouts/conversation-mobile-dark.webp)
 
+<details>
+<summary><strong>What’s included</strong></summary>
+
+This unofficial client uses the [OpenBubbles native library](https://github.com/OpenBubbles/openbubbles-app). Each server handles one Apple Account. You don’t need to keep a separate OpenBubbles app or Mac relay running.
+
 - **Messages** — Start chats, reply in threads, react with Tapbacks, and edit or undo recent sends.
 - **Photos and effects** — Paste or drop images, record voice messages, and preview text, bubble, and screen effects.
 - **Inbox** — Pin conversations, search older messages, customize portraits, and import available iCloud history and contacts.
 - **FaceTime** — Start or answer calls from a chat. Video opens in Apple’s FaceTime window.
+
+</details>
 
 ## Quick start
 
@@ -48,9 +53,19 @@ This unofficial client uses the [OpenBubbles native library](https://github.com/
 3. Double-click **Start-Windows.cmd** on Windows or **Start-Mac.command** on Mac. The first build needs internet and can take several minutes.
 4. When the browser opens, return to the launcher and press **Y** to see your private key. [Finish signing in](#sign-in).
 
-Leave Docker running. Docker runs the Linux x86-64 library internally. The container has been tested on Linux x86-64. Windows, macOS, and Apple silicon emulation still need testing on those devices. [Docker setup and troubleshooting](docs/guide.md#docker-desktop)
+Keep Docker running. Windows and Mac launchers still need testing on real devices.
 
-### Linux x86-64
+<details>
+<summary><strong>Docker requirements and troubleshooting</strong></summary>
+
+Docker runs the Linux x86-64 library internally. The container has been tested on Linux x86-64. Apple silicon Macs need amd64 emulation.
+
+[Launcher help, port conflicts, updates, and storage](docs/guide.md#docker-desktop)
+
+</details>
+
+<details>
+<summary><strong>Linux x86-64 with Docker</strong></summary>
 
 Install Docker Engine and the Compose plugin. [Download the ZIP](https://github.com/jscr3ator/openbubbles-web/archive/refs/heads/main.zip), extract it, and run these commands in the extracted folder.
 
@@ -61,8 +76,10 @@ docker compose exec -T inbox cat /data/access-key
 
 Open [the local inbox](http://127.0.0.1:8741) or use [SSH forwarding](docs/guide.md#remote-access) for a remote server. Keep the printed key private.
 
+</details>
+
 <details>
-<summary>Run directly on Linux without Docker</summary>
+<summary><strong>Linux x86-64 without Docker</strong></summary>
 
 Install Git, curl, tar, unzip, and `libsqlite3.so` (`libsqlite3-dev` on Debian or Ubuntu). Then run these commands.
 
@@ -84,9 +101,13 @@ Open [127.0.0.1:8741](http://127.0.0.1:8741) on the host. Your key is in `.obweb
 3. To import existing messages and contacts, open **Settings → Messages in iCloud → Sync Now**.
 
 > [!IMPORTANT]
-> Your host can read your messages. Protect the access key and the Docker data volume or local `.obweb/` folder. Anyone with the key or access to a signed-in browser can use your account. **Settings → Log Out** signs out that browser’s tabs while the server keeps receiving messages.
+> Your host can read your messages. Protect the access key and the Docker data volume or local `.obweb/` folder. Anyone with the key or access to a signed-in browser can use your account.
 
-## Connect another device
+## More options
+
+<a name="connect-another-device"></a>
+<details>
+<summary><strong>Connect another device</strong></summary>
 
 On the host, open **Settings → Connect another device** for instructions using your current port.
 
@@ -101,10 +122,25 @@ On the host, open **Settings → Connect another device** for instructions using
 
 If Chrome can’t find the host, enable Tailscale DNS. Keep port 8741 private. You don’t need router port forwarding.
 
-[SSH forwarding and background service setup](docs/guide.md#running-the-host) · [How sessions work](docs/guide.md#privacy-and-sessions)
+[SSH forwarding and background service setup](docs/guide.md#running-the-host)
 
-## Limits
+</details>
+
+<details>
+<summary><strong>Browser sessions and logout</strong></summary>
+
+**Settings → Log Out** signs out all tabs in this browser. Other devices stay signed in and the server keeps receiving messages.
+
+[Session expiry and key rotation](docs/guide.md#privacy-and-sessions)
+
+</details>
+
+<a name="limits"></a>
+<details>
+<summary><strong>Limits and unsupported features</strong></summary>
 
 iCloud history imports are one-way. Pins and local contact edits stay on your server. SMS forwarding, group membership changes, Apple Pay, and third-party iMessage apps are unsupported.
+
+</details>
 
 [User guide](docs/guide.md) · [Build and test](docs/guide.md#build-and-test) · [Credits](docs/guide.md#credits)
