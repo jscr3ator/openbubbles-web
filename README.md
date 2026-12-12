@@ -49,11 +49,11 @@ This unofficial client uses the [OpenBubbles native library](https://github.com/
 
 ### Download a desktop launcher
 
-[**Windows x64 · EXE**](https://github.com/jscr3ator/openbubbles-web/releases/download/v0.2.0-preview.2/OpenBubbles-Web-Windows.exe) &nbsp; · &nbsp; [**Mac · ZIP**](https://github.com/jscr3ator/openbubbles-web/releases/download/v0.2.0-preview.2/OpenBubbles-Web-Mac.zip) &nbsp; · &nbsp; [Checksums](https://github.com/jscr3ator/openbubbles-web/releases/tag/v0.2.0-preview.2)
+[**Windows x64 · EXE**](https://github.com/jscr3ator/openbubbles-web/releases/download/v0.2.0-preview.3/OpenBubbles-Web-Windows.exe) &nbsp; · &nbsp; [**Windows ARM64 · EXE**](https://github.com/jscr3ator/openbubbles-web/releases/download/v0.2.0-preview.3/OpenBubbles-Web-Windows-ARM64.exe) &nbsp; · &nbsp; [**Mac · ZIP**](https://github.com/jscr3ator/openbubbles-web/releases/download/v0.2.0-preview.3/OpenBubbles-Web-Mac.zip) &nbsp; · &nbsp; [Checksums](https://github.com/jscr3ator/openbubbles-web/releases/tag/v0.2.0-preview.3)
 
 These unsigned previews bundle the server. They still need testing on Windows and macOS. Your OS may block them. [Setup details and alternatives](docs/guide.md#desktop-launchers)
 
-- **Windows** — Open the EXE. Approve WSL 2 and Ubuntu setup if prompted. You may need to restart, create an Ubuntu user, then reopen the EXE.
+- **Windows** — Choose ARM64 for Snapdragon PCs or x64 for Intel and AMD. Open the EXE. Approve WSL 2 and Ubuntu setup if prompted. You may need to restart, create an Ubuntu user, then reopen the EXE.
 - **Mac** — Unzip, open **OpenBubbles Web**, and click **Install**. The app downloads a private Linux VM. Apple silicon also needs Rosetta.
 
 When your browser opens, press **Y** in the Windows window or choose **Show Key** on Mac. [Sign in](#sign-in).
@@ -62,7 +62,7 @@ Leave the launcher running. Reopen it after restarting your computer.
 <details>
 <summary><strong>Linux or Windows with WSL 2 · command-line install</strong></summary>
 
-On an **x86-64** computer, paste this into a Linux terminal or Ubuntu on Windows. It downloads and starts the prebuilt server. No Docker, Git, Dart, or administrator privileges needed for the installer.
+Paste this into a terminal on **x86-64 or ARM64 Linux** or Ubuntu in WSL 2. The installer runs as your regular user. ARM64 downloads about 65 MB of verified compatibility files on first use to run the x86-64 messaging library through QEMU.
 
 ```sh
 file=$(mktemp) && curl -fL https://github.com/jscr3ator/openbubbles-web/releases/latest/download/OpenBubbles-Web.sh -o "$file" && bash "$file"
@@ -72,9 +72,9 @@ Press **Y** to show your private key, then open [your inbox](http://127.0.0.1:87
 
 **Windows setup, Linux requirements, and updates**
 
-On Windows x64 without WSL, open PowerShell as administrator, run `wsl --install -d Ubuntu`, restart if prompted, then open Ubuntu and create your Linux user. Run the command above **inside Ubuntu**. WSL 2 and Windows localhost forwarding must be enabled.
+On Windows without WSL, open PowerShell as administrator, run `wsl --install -d Ubuntu`, restart if prompted, then open Ubuntu and create your Linux user. Run the command above **inside Ubuntu**. WSL 2 and Windows localhost forwarding must be enabled.
 
-Use Ubuntu 22.04 or newer, or [check Linux requirements and update steps](docs/guide.md#prebuilt-installer). Tested on Linux x86-64. Windows with WSL 2 still needs testing.
+Use Ubuntu 22.04 or newer, or [check Linux requirements and update steps](docs/guide.md#prebuilt-installer). [Installer tests passed on x86-64 and ARM64 Linux](https://github.com/jscr3ator/openbubbles-web/actions/runs/48943424832). Windows with WSL 2 and live Apple delivery on ARM64 still need testing.
 
 [Download manually or check SHA256SUMS](https://github.com/jscr3ator/openbubbles-web/releases/latest)
 
@@ -97,9 +97,9 @@ Docker runs the Linux x86-64 library internally. The container has been tested o
 </details>
 
 <details>
-<summary><strong>Linux x86-64 with Docker</strong></summary>
+<summary><strong>Linux with amd64 Docker support</strong></summary>
 
-Install Docker Engine and the Compose plugin. [Download the ZIP](https://github.com/jscr3ator/openbubbles-web/archive/refs/heads/main.zip), extract it, and run these commands in the extracted folder.
+The container requires amd64 support or configured amd64 emulation. On ARM64, the command-line installer above handles emulation automatically. Install Docker Engine and the Compose plugin. [Download the ZIP](https://github.com/jscr3ator/openbubbles-web/archive/refs/heads/main.zip), extract it, and run these commands in the extracted folder.
 
 ```sh
 docker compose up --build --detach --wait

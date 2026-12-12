@@ -16,6 +16,10 @@ cp "$src/guest.sh" "$src/inbox.yaml" "$stage/OpenBubbles-Web.sh" "$app/Resources
 cd "$stage"
 sha256sum OpenBubbles-Web.sh | cut -d' ' -f1 > "$app/Resources/hash"
 zip -q -r mac.zip 'OpenBubbles Web.app'
-GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o OpenBubbles-Web-Windows.exe windows.go
+for cpu in amd64 arm64; do
+  name=OpenBubbles-Web-Windows.exe
+  if [[ "$cpu" == arm64 ]]; then name=OpenBubbles-Web-Windows-ARM64.exe; fi
+  GOOS=windows GOARCH="$cpu" CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o "$name" windows.go
+done
 mv mac.zip "$out/OpenBubbles-Web-Mac.zip"
-mv OpenBubbles-Web-Windows.exe "$out/"
+mv OpenBubbles-Web-Windows*.exe "$out/"

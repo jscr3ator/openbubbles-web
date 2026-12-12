@@ -8,11 +8,11 @@ Your browser talks to a Dart server on a computer you control. The server uses t
 
 ### Desktop launchers
 
-[Download the desktop preview](https://github.com/jscr3ator/openbubbles-web/releases/tag/v0.2.0-preview.2). Both launchers contain the Linux server. They use port 8741 on the host’s loopback interface. They need internet for first-time setup. They do not install Docker or start automatically at login.
+[Download the desktop preview](https://github.com/jscr3ator/openbubbles-web/releases/tag/v0.2.0-preview.3). Both launchers contain the Linux server. They use port 8741 on the host’s loopback interface. They need internet for first-time setup. They do not install Docker or start automatically at login.
 
 **Preview status** — The launchers are unsigned and the Mac app is not notarized. Their setup logic was tested with simulated OS commands on Linux. Native launch, Apple sign-in and OS prompts still need testing on these platforms. If the OS blocks a download, keep its protections enabled and use the command-line or Docker option below. Compare the download to the release’s SHA256SUMS with `Get-FileHash .\OpenBubbles-Web-Windows.exe` in PowerShell or `shasum -a 256 OpenBubbles-Web-Mac.zip` in Terminal.
 
-**Windows x64** — The EXE looks for a WSL 2 distribution named Ubuntu. If missing, it offers to start Microsoft’s installer with administrator approval. Windows may require virtualization support, a reboot and completion of Ubuntu setup. Run the EXE as your usual Windows user. It uses the same data as the [prebuilt installer](#prebuilt-installer) under that Ubuntu user. Press Ctrl+C to stop. Removing the Ubuntu distribution deletes that inbox.
+**Windows x64 and ARM64** — Check Settings → System → About → System type. Choose the ARM64 download for an ARM-based processor. Its launcher runs natively on Windows ARM64. The Linux server uses QEMU inside ARM64 Ubuntu. The EXE looks for a WSL 2 distribution named Ubuntu. If missing, it offers to start Microsoft’s installer with administrator approval. Windows may require virtualization support, a reboot and completion of Ubuntu setup. Run the EXE as your usual Windows user. It uses the same data as the [prebuilt installer](#prebuilt-installer) under that Ubuntu user. Press Ctrl+C to stop. Removing the Ubuntu distribution deletes that inbox.
 
 **Mac** — Requires macOS 14 or later with Apple virtualization support. Keep the unzipped app in Applications. The launcher downloads [Lima](https://github.com/lima-vm/lima) 2.3.1, checks its SHA-256 digest, then provisions Debian 12 with 2 GB of RAM and a growable 32 GB virtual disk. It uses Rosetta on Apple silicon. The VM does not mount your Mac home directory. Use **Stop Server** before shutting down. The VM, its private inbox and startup log live under `~/.openbubbles-web/`. Deleting that folder deletes the inbox. Replacing just the app preserves it.
 
@@ -20,7 +20,11 @@ Existing Docker and source installations use separate storage. To keep using an 
 
 ### Prebuilt installer
 
-The [one-command install](../README.md#quick-start) runs on x86-64 Linux with glibc 2.34 or newer, including Ubuntu 22.04 or newer in WSL 2. It uses Bash, curl, tar, gzip, coreutils, SQLite, zlib, and system CA certificates. On minimal Ubuntu systems, install missing packages with `sudo apt install curl ca-certificates libsqlite3-0 zlib1g`. FFmpeg and HEIC tools are optional for media features. The Mac preview manages a dedicated Linux VM.
+The [one-command install](../README.md#quick-start) runs on x86-64 and ARM64 Linux with glibc 2.34 or newer, including Ubuntu 22.04 or newer in WSL 2. It uses Bash, curl, tar, gzip, coreutils, SQLite, zlib, and system CA certificates. On minimal Ubuntu systems, install missing packages with `sudo apt install curl ca-certificates libsqlite3-0 zlib1g`. FFmpeg and HEIC tools are optional for media features. The Mac preview manages a dedicated Linux VM.
+
+**ARM64** — Use a 64-bit Linux installation with Bash, curl, dpkg-deb, GNU tar, coreutils and CA certificates. The installer downloads about 65 MB from Debian on first launch, checks pinned SHA-256 hashes, and extracts QEMU and x86-64 runtime libraries into an `arm64-…` directory under `~/.local/share/openbubbles-web/`. It uses the Debian snapshot archive if the mirror removes a package. No system-wide architecture changes or root access are needed. Restarting reuses these files. Update through the installer to pick up pinned runtime changes. Emulation can be slower than x86-64. The Mac launcher continues to use Rosetta on Apple silicon.
+
+[Ubuntu 24.04 ARM64 tests](https://github.com/jscr3ator/openbubbles-web/actions/runs/48943424832) cover first launch, HTTP availability, anonymous access rejection, restart, reinstall, key preservation and a corrupted download. They use empty storage. Real Apple registration, live delivery and FaceTime on ARM64 remain unverified. Source builds still require x86-64.
 
 The command downloads executable code from this project's latest GitHub release. To check it first, [download both release files](https://github.com/jscr3ator/openbubbles-web/releases/latest) into an empty folder. Run `sha256sum -c SHA256SUMS` there, then `bash OpenBubbles-Web.sh` as your regular user. The installer checks the embedded archive before extracting it. No system services are installed.
 

@@ -15,8 +15,11 @@ from pathlib import Path
 import plistlib, sys
 release, app = map(Path, sys.argv[1:])
 assert plistlib.loads((app / 'Info.plist').read_bytes())['CFBundleExecutable']=='OpenBubbles'
-exe=(release / 'OpenBubbles-Web-Windows.exe').read_bytes()
-assert exe[:2]==b'MZ' and (release / 'OpenBubbles-Web.sh').read_bytes() in exe
+for suffix, machine in [('',0x8664), ('-ARM64',0xaa64)]:
+    exe=(release / f'OpenBubbles-Web-Windows{suffix}.exe').read_bytes()
+    pe=int.from_bytes(exe[60:64],'little')
+    assert exe[pe:pe+4]==b'PE\0\0' and int.from_bytes(exe[pe+4:pe+6],'little')==machine
+    assert (release / 'OpenBubbles-Web.sh').read_bytes() in exe
 PY
 if bash -c "$(cat "$app/Resources/guest.sh")" obweb "$(cat "$app/Resources/hash")" </dev/null 2>"$HOME/bad"; then exit 1; fi
 grep -q 'transfer failed' "$HOME/bad"

@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 )
@@ -71,10 +72,7 @@ func setup() error {
 }
 
 func run() error {
-	fmt.Println("OpenBubbles Web  |  Windows x64")
-	if strings.Contains(strings.ToLower(os.Getenv("PROCESSOR_ARCHITECTURE")), "arm") {
-		return fmt.Errorf("this build needs an x64 PC")
-	}
+	fmt.Println("OpenBubbles Web  |  Windows", runtime.GOARCH)
 	ln, err := net.Listen("tcp4", "127.0.0.1:8741")
 	if err != nil {
 		return fmt.Errorf("port 8741 is in use. Close the running host before restarting")
@@ -83,12 +81,16 @@ func run() error {
 	if err = setup(); err != nil {
 		return err
 	}
-	check := ubuntu("bash", "-c", `test "$(id -u)" != 0 && test "$(uname -m)" = x86_64 && grep -qi microsoft-standard /proc/sys/kernel/osrelease`)
+	check := ubuntu("bash", "-c", `test "$(id -u)" != 0 && [[ "$(uname -m)" =~ ^(x86_64|aarch64|arm64)$ ]] && grep -qi microsoft-standard /proc/sys/kernel/osrelease`)
 	check.Stdin, check.Stdout, check.Stderr = os.Stdin, os.Stdout, os.Stderr
 	if check.Run() != nil {
 		return fmt.Errorf("open Ubuntu, finish creating your Linux user and confirm Ubuntu uses WSL 2 (wsl -l -v)")
 	}
-	if ubuntu("bash", "-c", `ldconfig -p | grep -q libsqlite3.so.0`).Run() != nil {
+	arm := ubuntu("bash", "-c", `test "$(uname -m)" != x86_64`).Run() == nil
+	if arm {
+		fmt.Println("ARM64 Ubuntu detected. First launch downloads about 65 MB of compatibility files.")
+	}
+	if !arm && ubuntu("bash", "-c", `ldconfig -p | grep -q libsqlite3.so.0`).Run() != nil {
 		if !ask("Install missing SQLite runtime in Ubuntu using apt?") {
 			return fmt.Errorf("SQLite is required")
 		}
@@ -109,7 +111,12 @@ func run() error {
 	go func() { done <- server.Wait() }()
 	const url = "http://127.0.0.1:8741"
 	client := http.Client{Timeout: time.Second, Transport: &http.Transport{}, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	for i := 0; i < 100; i++ {
+	timeout := 30 * time.Second
+	if arm {
+		timeout = 5 * time.Minute
+	}
+	deadline := time.Now().Add(timeout)
+	for time.Now().Before(deadline) {
 		select {
 		case <-done:
 			return fmt.Errorf("the server stopped during startup. Check the message above")
