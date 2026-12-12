@@ -870,7 +870,7 @@ li:has(.quote) > .message-link {
   #attach:is(:hover,[aria-expanded=true]) { transform: none; background: #77777c; color: white; }
   #attach .apps-desktop { width: 18px; height: 18px; display: block; }
   #attach .apps-mobile { display: none; }
-  #draft { padding-block: 4px; line-height: 18px; }
+  #draft { --draft-padding: 8px; padding-block: 4px; line-height: 18px; }
   #mic, #send { width: 24px; height: 24px; }
   /* Composer & app menu */
   #composer {

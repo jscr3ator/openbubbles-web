@@ -69,7 +69,7 @@ async function check(browser, mobile) {
     actions = [],
     callActions = [],
     files = [],
-    failSend = false, failFile = true;
+    failSend = false, failFile = true, delaySend;
   let waitingForChange, revision = 1, replies = [], holdReaction, photoPreview;
   let rechecks = 0, signedIn = false, logins = 0, unavailable = false;
   const syncState = {phase:"complete", unmatched:2, last:new Date(now).toISOString(), library:{conversations:9,messages:124,attachments:12},devices:[]};
@@ -178,6 +178,7 @@ async function check(browser, mobile) {
                   },
                 ]
               : messages;
+        else if (delaySend) return delaySend(route);
         else if (failSend) return route.fulfill({ status: 503, json: { error: "Test send unavailable" } });
         else {
           sends.push(req.postDataJSON());
@@ -285,6 +286,7 @@ async function check(browser, mobile) {
   });
   await page.goto("https://obweb.test");
   const at = (id) => page.locator("#" + id);
+  const untilSent = () => page.waitForFunction(() => sending.size === 0);
   await at("key-help").locator("summary").click();
   assert.match(await at("key-help").innerText(), /docker compose exec -T inbox cat \/data\/access-key/);
   await at("key-help").locator("summary").click();
@@ -431,6 +433,7 @@ async function check(browser, mobile) {
   failSend = false;
   await at("send").click();
   await at("chosen-effect").waitFor({ state: "hidden" });
+  await untilSent();
   assert.deepEqual(sends, [{ text: "Celebrate", parent: "dog", effect: confetti }]);
   await row("dog").locator(".bubble").dispatchEvent("contextmenu");
   assert.equal(await at("tapbacks").getByRole("button").count(),7);
@@ -593,19 +596,52 @@ async function check(browser, mobile) {
   assert.equal(await at("draft").inputValue(), "Go 🎉 now!");
   await at("send").click();
   await at("format-bar").waitFor({ state: "hidden" });
+  await untilSent();
   assert.deepEqual(sends.at(-1), { text: "Go 🎉 now!", spans: [{ start: 3, end: 5, styles: ["jitter"] }] });
   await at("draft").fill("Happy birthday!!!");
   await at("change-effect").getByText("Balloons").waitFor();
   await at("change-effect").click();
   await at("effect-send").click();
   await at("chosen-effect").waitFor({state:"hidden"});
+  await untilSent();
   assert.deepEqual(sends.at(-1), {text:"Happy birthday!!!", effect:"com.apple.messages.effect.CKHappyBirthdayEffect"});
   await at("draft").fill("Pew Pew!");
   await at("change-effect").getByText("Lasers").waitFor();
   await at("remove-effect").click();
   await at("send").click();
   await at("send").waitFor({state:"hidden"});
+  await untilSent();
   assert.deepEqual(sends.at(-1), {text:"Pew Pew!"});
+  const field = at("draft");
+  const initialHeight = await field.evaluate(d=>d.clientHeight);
+  await field.fill("a".repeat(8000));
+  assert(await field.evaluate((d, height)=>{
+    const css = getComputedStyle(d);
+    return d.clientHeight > height && d.clientHeight <= height + 4 * parseFloat(css.lineHeight) + 1 &&
+      d.scrollHeight > d.clientHeight && d.scrollWidth <= d.clientWidth;
+  }, initialHeight), "Wrapped drafts grow to five lines then scroll internally");
+  await fits("composer");
+  for (const success of [true, false]) {
+    const pending = new Promise(resolve=>{delaySend=resolve;});
+    await field.fill("Earlier message");
+    await at("send").click();
+    const route = await pending;
+    delaySend = null;
+    assert.equal(await field.inputValue(), "");
+    assert.equal(await field.evaluate(d=>d.clientHeight),initialHeight);
+    await field.fill("Next message");
+    await route.fulfill(success ? {json:{queued:true}} : {status:503,json:{error:"Slow send failed"}});
+    await page.waitForFunction(()=>!document.querySelector("#send").disabled);
+    assert.equal(await field.inputValue(),"Next message");
+    if (!success) {
+      await at("recover-draft").click();
+      assert.equal(await field.inputValue(),"Earlier message");
+      await field.fill("");
+      await at("recover-draft").click();
+      assert.equal(await field.inputValue(),"Next message");
+      assert(await at("recover-draft").isHidden());
+    }
+  }
   await at("draft").fill("Congratulations on the show!");
   assert(await at("chosen-effect").isHidden());
   await at("draft").fill("");
@@ -748,6 +784,7 @@ async function check(browser, mobile) {
   await at("draft").fill("Reply to wave");
   await at("send").click();
   await at("reply-bar").waitFor({ state: "hidden" });
+  await untilSent();
   assert.deepEqual(sends.at(-1), { text: "Reply to wave", parent: "composite", part: 12 });
   await at("info").click();
   await at("members").getByRole("button",{name:/Edit name/}).click();

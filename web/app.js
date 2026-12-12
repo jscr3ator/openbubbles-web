@@ -6,7 +6,7 @@ let session, active, chats = [], messageOffset = 0, generation = 0;
 let chatOffset = 0, renderedHistory = "";
 let historyVersion = 0, listVersion = 0, statusTimer;
 let loadedQuery = "", searchPage, inboxSearchTimer, selectedSearchMessage, historyJump;
-const drafts = new Map(), sending = new Set();
+const drafts = new Map(), sending = new Set(), failedDrafts = new Map();
 let settingsTimer, syncRequest = false;
 const replyTargets = new Map();
 const apiHeaders = {"X-OBWeb":"1"};
@@ -53,6 +53,8 @@ function disconnect(reason = "") {
   $("thread-empty").hidden = false;
   drafts.clear();showDraftFormatting();
   sending.clear();
+  failedDrafts.clear();
+  $("recover-draft").hidden = true;
   $("inbox").hidden = true;
   $("inbox").classList.remove("open");
   $("pair").hidden = false;
@@ -866,14 +868,63 @@ function typeInChat(){
   }
   clearTimeout(typingEnd);typingEnd=setTimeout(stopTyping,3500);
 }
+// Older browsers need a measured row count for soft wraps.
+const draft = $("draft");
+function fitDraft() {
+  if (CSS.supports("field-sizing", "content") || !draft.clientWidth) return;
+  const scroll = draft.scrollTop;
+  draft.rows = 1;
+  const line = parseFloat(getComputedStyle(draft).lineHeight);
+  draft.rows = Math.min(5, 1 + Math.round((draft.scrollHeight - draft.clientHeight) / line));
+  draft.scrollTop = draft.selectionEnd === draft.value.length ? draft.scrollHeight : scroll;
+}
+if (!CSS.supports("field-sizing", "content")) {
+  let width;
+  new ResizeObserver(([entry]) => {
+    if (width !== entry.contentRect.width) {
+      width = entry.contentRect.width;
+      fitDraft();
+    }
+  }).observe(draft);
+}
 function updateComposer(){
   showDraftFormatting();
   showDraftEffect();
-  $("mic").hidden=!!$("draft").value.trim();
-  $("send").hidden=!$("draft").value.trim();
-  $("send").disabled=!$("draft").value.trim() || sending.has(active?.id);
-  $("draft").rows=Math.min(5,Math.max(1,$("draft").value.split("\n").length));
+  const hasText = !!draft.value.trim();
+  $("mic").hidden = hasText;
+  $("send").hidden = !hasText;
+  $("send").disabled = !hasText || sending.has(active?.id);
+  $("recover-draft").hidden = !failedDrafts.get(active?.id)?.length;
+  fitDraft();
 }
+function takeDraft(id) {
+  const saved = {text:drafts.get(id) || "", reply:replyTargets.get(id),
+    spans:draftFormats.get(id), choice:draftEffects.get(id)};
+  for (const map of [drafts, replyTargets, draftFormats, draftEffects]) map.delete(id);
+  return saved;
+}
+function putDraft(id, saved) {
+  drafts.set(id, saved.text);
+  if (saved.reply) replyTargets.set(id, saved.reply);
+  if (saved.spans) draftFormats.set(id, saved.spans);
+  if (saved.choice !== undefined) draftEffects.set(id, saved.choice);
+  if (active?.id === id) {
+    draft.value = saved.text;
+    renderReply();
+    updateComposer();
+  }
+  renderChats();
+}
+function hasDraft(id) {
+  return drafts.get(id) || replyTargets.has(id) || draftEffects.has(id);
+}
+$("recover-draft").onclick = () => {
+  const id = active.id, queue = failedDrafts.get(id);
+  const earlier = queue.shift();
+  if (hasDraft(id)) queue.push(takeDraft(id));
+  putDraft(id, earlier);
+  draft.focus();
+};
 $("draft").oninput = () => {
   if (active) {
     updateDraftFormat();
@@ -888,36 +939,38 @@ $("composer").onsubmit = async event => {
   event.preventDefault();
   const chat = active, current = session, text = $("draft").value;
   if (!chat || !text.trim() || sending.has(chat.id)) return;
-  const reply=replyTargets.get(chat.id), parent=reply?.id, part=reply?.part;
-  const spans=draftFormats.get(chat.id);
-  const choice=draftEffects.get(chat.id), effect=composeEffect(chat.id, text)?.id;
-  stopTyping();sending.add(chat.id);
-  $("send").disabled = true;
+  const effect = composeEffect(chat.id, text)?.id;
+  const saved = takeDraft(chat.id);
+  saved.text = text;
+  const {reply, spans} = saved;
+  stopTyping();
+  sending.add(chat.id);
+  draft.value = "";
+  renderReply();
+  updateComposer();
+  renderChats();
+  draft.focus({preventScroll:true});
   try {
-    await request("api/messages?" + new URLSearchParams({chat: chat.id}), {method: "POST", body: JSON.stringify({text,parent,part,effect,spans})});
+    await request("api/messages?" + new URLSearchParams({chat: chat.id}), {
+      method: "POST", body: JSON.stringify({text,parent:reply?.id,part:reply?.part,effect,spans})
+    });
     if (session !== current) return;
     status("");
-    if(draftEffects.get(chat.id)===choice) draftEffects.delete(chat.id);
-    showDraftEffect();
-    if(replyTargets.get(chat.id)===reply) replyTargets.delete(chat.id);
-    if (active===chat) renderReply();
-    if (drafts.get(chat.id) === text && draftFormats.get(chat.id)===spans) {
-      draftFormats.delete(chat.id);
-      drafts.delete(chat.id);
-      renderChats();
-      if (active === chat) $("draft").value = "";
-    }
-
   } catch (error) {
-    if (session === current) status(error.message + " Check the conversation before retrying.");
+    if (session !== current) return;
+    if (hasDraft(chat.id)) {
+      if (!failedDrafts.has(chat.id)) failedDrafts.set(chat.id, []);
+      failedDrafts.get(chat.id).push(saved);
+    } else putDraft(chat.id, saved);
+    status(error.message + " Check the conversation before retrying.");
     return;
   } finally {
     if (session === current) {
       sending.delete(chat.id);
-      if (active === chat) updateComposer();
+      if (active?.id === chat.id) updateComposer();
     }
   }
-  if (active === chat) loadHistory(0, true).catch(error => status(error.message));
+  if (active?.id === chat.id) loadHistory(0, true).catch(error => status(error.message));
 };
 
 // Keep one authenticated wait open. SQLite commits wake it immediately.
