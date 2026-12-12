@@ -23,6 +23,7 @@ with tarfile.open(mode="w:gz", fileobj=payload, compresslevel=6) as archive:
             archive.addfile(info, stream)
 
     add("packaging/start", "start")
+    add("packaging/arm64.sh", "arm64.sh")
     for name in ("obweb", "librust_lib_bluebubbles.so", "OPENBUBBLES-LICENSE"):
         add(".runtime/" + name, ".runtime/" + name)
     for asset in subprocess.check_output(["git", "ls-files", "web"], text=True).splitlines():

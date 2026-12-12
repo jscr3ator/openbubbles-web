@@ -4,9 +4,14 @@ umask 077
 root="$HOME/.local/share/openbubbles-web"
 cd "$root/current"
 export OBWEB_STATE="$root/data"
+command=(.runtime/obweb)
+if [[ "$(uname -m)" != x86_64 && ! -f /proc/sys/fs/binfmt_misc/rosetta ]]; then
+  runtime="$root/arm64-$(sha256sum arm64.sh | cut -c1-16)"
+  command=("$runtime/qemu-x86_64" -L "$runtime" -E LD_LIBRARY_PATH=/lib/x86_64-linux-gnu:/usr/lib/x86_64-linux-gnu .runtime/obweb)
+fi
 echo "Keep this terminal open. Press Ctrl+C to stop."
 echo "Restart with: ~/.local/share/openbubbles-web/start"
 if [[ -t 0 && -t 1 ]] && read -r -p "Show your private server key in this terminal? [y/N] " reply && [[ "$reply" == [yY] ]]; then
-  exec .runtime/obweb --show-key
+  command+=(--show-key)
 fi
-exec .runtime/obweb
+exec "${command[@]}"
