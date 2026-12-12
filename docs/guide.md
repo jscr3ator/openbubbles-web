@@ -143,7 +143,7 @@ Incoming effects have a replay control. Animations respect Reduce Motion. The we
 Send files up to 50 MB through **Apps → Photos → Choose file…**, drop them into the conversation, or paste an image. Review attachments before sending. Multiple files send separately in order. If a site provides only a link when dragging, use **Copy image** and paste instead. If an upload fails, check the chat before retrying.
 
 - **Shared Photos & Files** in Conversation details shows photos, videos, and files by date. Open an image to view it at full size or download the original. Older messages may need an iCloud import to recover attachment and reply metadata.
-- **GIFs and stickers** — With Reduce Motion, tap to play GIFs. **#images → Search GIFs** sends your search term to Wikimedia Commons through the server. Each result links to its source and license. **Shared GIFs** searches locally. Make a sticker from an emoji or import one. Memoji creation requires Apple software.
+- **GIFs and stickers** — With Reduce Motion, tap to play GIFs. **#images → Search GIFs** opens Tenor reactions. The server requests public Tenor pages for search terms and previews. No API key is needed. Select ↗ to view the original on Tenor. With Reduce Motion, search thumbnails stay still. If Tenor changes its page layout, search may stop working. **Shared GIFs** searches locally. Make a sticker from an emoji or import one. Memoji creation requires Apple software.
 - **Media support** — Install `heif-dec` from libheif on the host for HEIC/HEIF previews. FFmpeg enables web voice messages and playback of received CAF audio. Use the waveform button to record. Other audio and video playback depends on browser support.
 
 ## FaceTime

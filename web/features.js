@@ -106,7 +106,16 @@ $("library-sheet").onclose = () => {
 function setGifSource() {
   $("gif-online").setAttribute("aria-pressed", String(onlineGifs));
   $("gif-shared").setAttribute("aria-pressed", String(!onlineGifs));
-  $("library-search").placeholder = mediaKind === "gif" && onlineGifs ? "Search Wikimedia Commons" : "Search";
+  const online = mediaKind === "gif" && onlineGifs;
+  $("library-search").placeholder = online ? "Search Tenor GIFs" : "Search";
+  $("gif-quick").hidden = !online;
+  $("library-grid").classList.toggle("tenor", online);
+}
+for (const button of $("gif-quick").children) {
+  button.onclick = () => {
+    $("library-search").value = button.textContent;
+    refreshLibrary();
+  };
 }
 $("gif-online").onclick = () => {
   onlineGifs = true;
@@ -130,6 +139,7 @@ for (const button of $("shared-kinds").querySelectorAll("button")) {
 $("library-search").oninput = () => {
   clearTimeout(searchTimer);
   libraryVersion++;
+  $("library-more").hidden = true;
   searchTimer = setTimeout(() => refreshLibrary(), mediaKind === "gif" && onlineGifs ? 500 : 160);
 };
 $("library-more").onclick = () => refreshLibrary(true);
@@ -209,17 +219,19 @@ async function refreshLibrary(append = false) {
   }
   try {
     const online = kind === "gif" && onlineGifs;
-    if (online && !term) {
-      $("library-notice").textContent = "Search for an animated GIF.";
-      return;
+    if (online) {
+      for (const button of $("gif-quick").children)
+        button.setAttribute("aria-pressed", String(button.textContent.toLowerCase() === term.toLowerCase()));
+      $("library-notice").textContent = "Searching Tenor…";
     }
     const query = new URLSearchParams({
-      kind: kind === "shared" ? sharedKind : kind === "photos" ? "photo" : kind, q: term, offset: libraryPage,
+      kind: kind === "shared" ? sharedKind : kind === "photos" ? "photo" : kind, q: online && !term ? "reactions" : term, offset: libraryPage,
     });
     if (kind === "shared") query.set("chat", active.id);
-    const result = await request((online ? "api/gifs?" : "api/library?") + query);
+    const result = await request((online ? "api/gifs?" : "api/library?") + query, {signal:libraryController.signal});
     const rows = online ? result.rows : result;
     if (version !== libraryVersion || !$("library-sheet").open) return;
+    $("library-notice").textContent = "";
     libraryPage = online ? result.next : libraryPage + rows.length;
     $("library-more").hidden = online ? result.next == null : rows.length < 30;
     for (const file of rows) {
@@ -234,11 +246,14 @@ async function refreshLibrary(append = false) {
       button.title = file.name;
       if (file.source) {
         const cell = element("div", "gif-result"),
-          credit = element("a", "gif-credit", "Source");
+          credit = element("a", "gif-credit", "↗");
+        button.setAttribute("aria-label", file.name);
+        button.textContent = "";
+        credit.title = "View on Tenor";
         credit.href = file.source;
         credit.target = "_blank";
         credit.rel = "noopener noreferrer";
-        credit.setAttribute("aria-label", "Source and license for " + file.name);
+        credit.setAttribute("aria-label", "View on Tenor · " + file.name);
         cell.append(button, credit);
         grid.append(cell);
       } else grid.append(button);
@@ -279,9 +294,13 @@ async function refreshLibrary(append = false) {
       // Only fetch a thumbnail when its tile is near the scroll viewport.
       tileFiles.set(button, { file, version });
       const animated = /gif/i.test((file.mime || "") + file.name);
-      if (!animated || !matchMedia("(prefers-reduced-motion: reduce)").matches) libraryObserver.observe(button);
+      if (online || !animated || !matchMedia("(prefers-reduced-motion: reduce)").matches) libraryObserver.observe(button);
     }
     if (!grid.childElementCount) {
+      if (online) {
+        $("library-notice").textContent = "No GIFs found. Try another search.";
+        return;
+      }
       const type = kind === "shared" ? {photo:"photos",video:"videos",file:"files"}[sharedKind] : "images";
       $("library-notice").textContent = term ? "No matching "+type+"." : kind === "shared" ? "No shared "+type+" in this conversation yet." : "Your shared media will appear here.";
     }
@@ -309,7 +328,13 @@ function libraryImage(button) {
       throw Error("Image preview unavailable.");
     }
     if (!button.isConnected || item.version !== libraryVersion || !$("library-sheet").open) return;
-    button.replaceChildren(img);
+    if (item.file.source && matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      const still = document.createElement("canvas");
+      still.width = img.naturalWidth;
+      still.height = img.naturalHeight;
+      still.getContext("2d").drawImage(img, 0, 0);
+      button.replaceChildren(still);
+    } else button.replaceChildren(img);
     return img;
   })().catch(error => { item.image = null; throw error; });
   return item.image;
@@ -331,7 +356,9 @@ function loadVisibleTiles() {
     libraryObserver.unobserve(tile);
     if (!tile.isConnected || tileFiles.get(tile)?.version !== libraryVersion) continue;
     loadingTiles++;
-    libraryImage(tile).catch(() => {}).finally(() => {
+    libraryImage(tile).catch(() => {
+      if (tileFiles.get(tile)?.file.source) tile.textContent = "Preview unavailable";
+    }).finally(() => {
       loadingTiles--;
       loadVisibleTiles();
     });

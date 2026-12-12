@@ -28,7 +28,7 @@ async function attachmentResponse(file, preview, signal) {
   const current = session;
   const query = new URLSearchParams({id:file.record});
   if (preview) query.set("preview", "1");
-  const endpoint=file.record.startsWith("commons:")?"api/gif?":"api/attachment?";
+  const endpoint=file.record.startsWith("tenor:")?"api/gif?":"api/attachment?";
   const response = await fetch(endpoint + query, {
     headers:apiHeaders, redirect:"error", cache:"no-store", signal
   });

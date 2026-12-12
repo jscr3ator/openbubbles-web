@@ -243,10 +243,10 @@ async function check(browser, mobile) {
         result = {
           rows: [
             {
-              record: "commons:1",
+              record: "tenor:1",
               name: "cat.gif",
               mime: "image/gif",
-              source: "https://commons.wikimedia.org/wiki/File:Cat.gif",
+              source: "https://tenor.com/view/cat-gif-1",
             },
           ],
           next: null,
@@ -257,6 +257,7 @@ async function check(browser, mobile) {
           return route.fulfill({contentType:"image/jpeg",body:photoPreview});
         // fall through
       case "/api/gif":
+        if (url.pathname === "/api/gif") assert.equal(url.searchParams.get("id"),"tenor:1");
       case "/api/portrait":
         if (req.method() === "POST") {
           const choice =
@@ -529,7 +530,12 @@ async function check(browser, mobile) {
   assert.equal(await page.title(),"OpenBubbles · Web inbox");
   await at("attach").click();
   await at("attach-menu").getByRole("menuitem", { name: "#images" }).click();
-  await at("library-search").fill("cat");
+  assert.equal(await at("library-search").getAttribute("placeholder"),"Search Tenor GIFs");
+  await at("library-grid").locator(mobile ? "canvas" : "img").first().waitFor();
+  await fits("library-grid");
+  await Promise.all([page.waitForRequest(r=>r.url().includes("q=Laughing")),at("gif-quick").getByText("Laughing").click()]);
+  await Promise.all([page.waitForRequest(r=>r.url().includes("q=cat")), at("library-search").fill("cat")]);
+  await at("library-grid").getByRole("link",{name:/View on Tenor/}).waitFor();
   await at("library-grid").getByRole("button", { name: "cat.gif" }).click();
   await at("file-sheet")
     .getByText(/cat.gif/)

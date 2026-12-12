@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:async';
 import 'dart:io';
 import '../host/server.dart';
+import '../host/gifs.dart';
 import '../host/sessions.dart';
 import 'package:sqlite3/sqlite3.dart' show sqlite3;
 
@@ -310,6 +311,20 @@ Future<void> main() async {
         'Private message action');
     check((await call('/api/attachment?id=other&audio=1', auth: key)).$1 == 415,
         'Audio preview content validation');
+    final tenor = GifSearch();
+    final items = tenor.parseResults("""
+      <a href="/view/happy-gif-123"><picture><img src="https://media.tenor.com/abc/happy.gif"></picture></a>
+      <a href="/view/happy-gif-123"><img src="https://media.tenor.com/abc/happy.gif"></a>
+      <a href="/view/other-456"><img src="https://media.tenor.com.example.org/abc/other.gif"></a>
+      <a href="/view/other-789"><img src="https://media.tenor.com/abc/still.webp"></a>
+      <a href="/view/other-890"><img src="http://localhost/abc/private.gif"></a>
+    """);
+    check(
+        items.single['name'] == 'happy.gif' &&
+            items.single['source'] == 'https://tenor.com/view/happy-gif-123' &&
+            items.single['record'] == 'tenor:123',
+        'Only unique Tenor GIFs from allowed hosts');
+    tenor.http.close(force: true);
     for (final route in [
       '/api/gifs?q=test',
       '/api/gif?id=unknown',

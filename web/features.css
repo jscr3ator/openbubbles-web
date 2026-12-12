@@ -1056,17 +1056,26 @@ li:has(.quote) > .message-link {
 #group-name-form { margin-top: 16px }
 #group-name-error { color: var(--danger); font-size: .8rem }
 
-.gif-result {
-  min-width: 0;
+#gif-quick { display:flex; flex-wrap:wrap; gap:5px; margin:10px 0 4px }
+#gif-quick button {
+  background:var(--field); color:var(--ink); padding:6px 10px;
+  font-size:.8125rem; border-radius:999px;
 }
+#gif-quick button:is(:hover,[aria-pressed=true]) { background:var(--accent); color:white }
+#library-grid.tenor { grid-template-columns:repeat(3,minmax(0,1fr)); gap:6px }
+.gif-result { min-width:0; position:relative }
 .gif-result > .library-item {
-  width: 100%;
+  width:100%; padding:0; font-size:.75rem; color:var(--muted);
+  background:var(--field); grid-template-rows:minmax(0,1fr);
 }
+.gif-result :is(img,canvas) { width:100%; height:100%; object-fit:cover }
 .gif-credit {
-  display: block;
-  text-align: center;
-  color: var(--tint);
-  font-size: 0.7rem;
+  position:absolute; bottom:4px; right:4px; display:grid; place-items:center;
+  width:24px; height:24px; border-radius:50%; color:white;
+  background:#0008; font-size:.8125rem; text-decoration:none;
+}
+@media (hover:hover) {
+  .gif-result:not(:hover,:focus-within) .gif-credit { opacity:0 }
 }
 #gif-sources {
   margin: 0 0 10px;
